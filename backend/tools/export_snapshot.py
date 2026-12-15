@@ -76,9 +76,18 @@ def main() -> None:
             continue
         key = it["key"]
         probe = get(a.server, "/api/chart", inst=key, tf="1h", params=pj)
-        start = probe["availability"].get("candles_from") or (now - 86400_000)
+        av = probe["availability"]
+        start = av.get("candles_from") or (now - 86400_000)
+        # Candles can come from exchange history (days), the heatmap and the footprint
+        # only from the collector's own book and trades. The heatmap is a dense
+        # time x price grid with its own time axis, so it is exported from its first
+        # data point instead of carrying days of empty columns.
+        heat0 = max(start, av.get("heatmap_from") or now)
+        fp0 = max(start, av.get("footprint_from") or now)
         for tf in TFS:
             frm = start - start % TF_MS[tf]
+            hfrm = heat0 - heat0 % TF_MS[tf]
+            ffrm = fp0 - fp0 % TF_MS[tf]
             sizes[f"chart {key} {tf}"] = put(out, f"chart/{slug(key)}_{tf}.json",
                                              get(a.server, "/api/chart", inst=key, tf=tf, **{"from": frm}, params=pj))
             step = None
@@ -87,9 +96,9 @@ def main() -> None:
             for agg in ("mean", "max"):
                 sizes[f"heat {key} {tf} {agg}"] = put(out, f"heat/{slug(key)}_{tf}_{agg}.json",
                                                       get(a.server, "/api/heatmap", inst=key, tf=tf, agg=agg,
-                                                          step=step, **{"from": frm}))
+                                                          step=step, **{"from": hfrm}))
             sizes[f"fp {key} {tf}"] = put(out, f"fp/{slug(key)}_{tf}.json",
-                                          get(a.server, "/api/footprint", inst=key, tf=tf, **{"from": frm, "to": now + TF_MS[tf]}))
+                                          get(a.server, "/api/footprint", inst=key, tf=tf, **{"from": ffrm, "to": now + TF_MS[tf]}))
         sizes[f"profile {key}"] = put(out, f"profile/{slug(key)}.json",
                                       get(a.server, "/api/profile", inst=key, **{"from": start, "to": now + 60_000}))
         sizes[f"big {key}"] = put(out, f"big/{slug(key)}.json", get(a.server, "/api/big-orders", inst=key, **{"from": start}))

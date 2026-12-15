@@ -358,6 +358,11 @@ cd ../backend && python tools/export_snapshot.py --server http://127.0.0.1:8000 
 cd ../snapshot && python -m http.server 8090   # http://127.0.0.1:8090
 ```
 
+В снимке нет статуса LIVE: у биржевых инструментов вместо него время снимка,
+у DEMO остаётся метка DEMO, а баннер перечисляет, какие биржи дали реальные
+данные. Карта глубины и футпринт выгружаются с первой собранной минуты, а не
+за всю историю свечей.
+
 Прочее: `python -m flowlens mock-exchange --port 9100 --symbols BTCUSDT,ETHUSDT`
 поднимает тестовую биржу; `python -m flowlens replay файлы.jsonl.gz
 --fp-step 5 --heat-step 10` воспроизводит запись.

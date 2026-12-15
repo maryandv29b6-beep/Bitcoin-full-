@@ -312,6 +312,9 @@ export default function App() {
   const st = live?.status;
   const status = inst ? (st?.status || statuses[inst.key]?.status || inst.status) : "CONNECTING";
   const isPerp = inst?.market === "perp";
+  // what a static snapshot contains: real exchanges (frozen at export) and/or DEMO
+  const snapReal = SNAPSHOT ? [...new Set(instruments.filter((i) => !i.demo && i.ready).map((i) => EXCHANGE_LABEL[i.exchange] || i.exchange))].join(", ") : "";
+  const snapDemo = SNAPSHOT && instruments.some((i) => i.demo);
   const fpStepOptions = inst?.symbol.startsWith("BTC") ? [10, 20, 50] : inst ? stepChoices(inst, data) : [];
 
   return (
@@ -338,15 +341,16 @@ export default function App() {
           {instruments.map((i) => <option key={i.key} value={i.key}>{EXCHANGE_LABEL[i.exchange]} · {MARKET_LABEL[i.market]} · {i.symbol}</option>)}
         </select>
         <div className="status" title={st ? `стакан: ${st.book_status}, эпоха #${st.book_epoch}` : ""}>
-          <span className={"badge s-" + status}>{STATUS_TEXT[status] || status}</span>
+          {/* a static snapshot never claims LIVE: real instruments show only the snapshot time */}
+          {(!SNAPSHOT || inst?.demo) && <span className={"badge s-" + status}>{STATUS_TEXT[status] || status}</span>}
           {inst?.demo && <span className="demo-note">синтетические данные</span>}
-          <span className="muted small">{st?.last_event ? ago(st.last_event, now) : "—"}</span>
+          {!SNAPSHOT && <span className="muted small">{st?.last_event ? ago(st.last_event, now) : "—"}</span>}
           <span className="muted small" title="Задержка: время получения − время биржи (медиана)">
             {st?.latency_ms?.book !== null && st?.latency_ms?.book !== undefined ? `стакан ${Math.round(st.latency_ms.book)} мс` : ""}
             {st?.latency_ms?.trades !== null && st?.latency_ms?.trades !== undefined ? ` · сделки ${Math.round(st.latency_ms.trades)} мс` : ""}
           </span>
           {!uiConn && !SNAPSHOT && <span className="badge s-STALE" title="Нет WebSocket-соединения с сервером FlowLens">UI offline</span>}
-          {SNAPSHOT && <span className="badge s-SNAP" title="Статичный снимок, без живого обновления">СНИМОК{snap ? ` ${dateTime(snap.created)}` : ""}</span>}
+          {SNAPSHOT && <span className="badge s-SNAP" title={`Статичный снимок, без живого обновления${inst && !inst.demo ? `; статус инструмента в момент снимка: ${STATUS_TEXT[status] || status}` : ""}`}>СНИМОК{snap ? ` ${dateTime(snap.created)}` : ""}</span>}
         </div>
         <button className="icon mobile-only" onClick={() => setMobileRight(true)} aria-label="Инструменты и индикаторы">☰</button>
       </header>
@@ -416,8 +420,10 @@ export default function App() {
       )}
       {SNAPSHOT && (
         <div className="banner demo">
-          Статичный снимок FlowLens{snap ? ` от ${dateTime(snap.created)}` : ""}: DEMO, синтетический рынок, это не данные биржи.
-          Живое обновление, реальные Binance/Bybit, алерты и смена параметров расчёта работают при запуске у себя: <code>run.bat</code> или <code>./run.sh</code>.
+          Статичный снимок FlowLens{snap ? ` от ${dateTime(snap.created)}` : ""}.{" "}
+          {snapReal && <>{snapReal}: реальные данные биржи на момент снимка, стакан и сделки — с момента запуска коллектора.{" "}</>}
+          {snapDemo && <>DEMO: синтетический рынок, это не данные биржи.{" "}</>}
+          Живое обновление, другие биржи, алерты и смена параметров расчёта работают при запуске у себя: <code>run.bat</code> или <code>./run.sh</code>.
         </div>
       )}
       {!SNAPSHOT && data && data.source.demo && view === "chart" && <div className="banner demo">DEMO: синтетический рынок для проверки интерфейса. Это не данные биржи.</div>}
