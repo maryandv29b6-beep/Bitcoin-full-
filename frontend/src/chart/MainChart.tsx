@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { BigOrder, ChartData, Footprint, Heatmap, LiveMsg, Profile, Wall, decodeF32, fmtCompact, fmtPrice, fmtSigned } from "../lib";
+import { BigOrder, ChartData, Footprint, Heatmap, LiqMapData, LiveMsg, Profile, Wall, decodeF32, fmtCompact, fmtPrice, fmtSigned } from "../lib";
 import { Settings } from "../state";
 import { AXIS_W, C, FONT, FONT_B, FONT_UI, HoverBus, TimeScale, drawCrosshairX, drawTimeGrid, drawYAxis, rgba, setupCanvas, visibleIdx } from "./engine";
 
@@ -24,6 +24,7 @@ interface Props {
   live: LiveMsg | null;
   big: BigOrder[];
   walls: Wall[];
+  liqmap: LiqMapData | null;
   settings: Settings;
   tick: string;
   onHover: (clientX: number, clientY: number, idx: number | null) => void;
@@ -186,6 +187,30 @@ export function MainChart(p: Props) {
             g.fillStyle = ca; g.fillRect(x, ya, bw + 0.5, yb - ya);
           }
         }
+      }
+    }
+
+    // ---- estimated liquidation levels (model from open interest; not observed positions)
+    const lm = P.liqmap;
+    if (P.settings.showLiqMap && lm && lm.available && lm.streaks && lm.streaks.length) {
+      const nowT = Date.now();
+      const [ta, tb] = s.visible();
+      let mx = 0;
+      for (const st of lm.streaks) mx = Math.max(mx, st.notional);
+      const bw = lm.bucket_width || 0;
+      for (const st of lm.streaks) {
+        const te = st.t_end ?? nowT;
+        if (te < ta || st.t_open > tb) continue;
+        const yc = y(st.price);
+        if (yc < top || yc > bot) continue;
+        const x0 = Math.max(0, s.x(st.t_open)), x1 = Math.min(plotW, s.x(te));
+        if (x1 <= x0) continue;
+        const k = Math.sqrt(st.notional / (mx || 1));
+        // thin streaks: open levels brighter, liquidated/closed ones faded
+        const a = (0.05 + 0.45 * k) * (st.t_end === null ? 1 : 0.45);
+        const hgt = Math.max(1.2, Math.min(3, Math.abs(y(st.price - bw / 2) - y(st.price + bw / 2))));
+        g.fillStyle = `rgba(226,163,54,${a.toFixed(3)})`;
+        g.fillRect(x0, yc - hgt / 2, x1 - x0, hgt);
       }
     }
 
@@ -388,6 +413,16 @@ export function MainChart(p: Props) {
       g.fillStyle = "#2a3140"; g.fillRect(plotW + 1, py - 9, AXIS_W - 1, 18);
       g.fillStyle = C.text; g.font = FONT; g.textAlign = "left"; g.textBaseline = "middle";
       g.fillText(fmtPrice(price, P.tick), plotW + 6, py);
+    }
+    // legend for the liquidation map estimate (bottom left, above the time axis)
+    if (P.settings.showLiqMap && P.liqmap && P.liqmap.available && P.liqmap.streaks && P.liqmap.streaks.length) {
+      g.font = FONT_UI; g.textAlign = "left"; g.textBaseline = "bottom";
+      const grd = g.createLinearGradient(8, 0, 88, 0);
+      grd.addColorStop(0, "rgba(226,163,54,0.08)"); grd.addColorStop(1, "rgba(226,163,54,0.6)");
+      g.fillStyle = "rgba(7,9,12,0.7)"; g.fillRect(4, bot - 18, 360, 16);
+      g.fillStyle = grd; g.fillRect(8, bot - 13, 80, 7);
+      g.fillStyle = C.muted;
+      g.fillText(`Ликвидации (оценка по OI, ${P.liqmap.source}), до ${fmtCompact(P.liqmap.streaks[0].notional)}`, 94, bot - 4);
     }
     // legend for the book layer
     g.font = FONT_UI; g.textAlign = "left"; g.textBaseline = "top";

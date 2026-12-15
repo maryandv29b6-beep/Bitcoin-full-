@@ -38,6 +38,10 @@ class MockExchange:
             self.trades[s] = deque(maxlen=200000)
             self.last_u[s] = self.sims[s].update_id
         self.clients: List[tuple] = []   # (ws, set(streams), kind)
+        import random as _random
+        self.rng = _random.Random(seed + 99)
+        self.liq_rate = 0.03              # liquidation probability per symbol per 100 ms step
+        self.pending_liq: List[dict] = []
         self.bybit_clients: List[dict] = []  # {"ws", "topics", "category", "books": {topic: (bids, asks)}, "u": {topic: int}}
         self.faults: Dict[str, Dict[str, int]] = {s: {} for s in symbols}
         self.weight = 0
@@ -72,6 +76,19 @@ class MockExchange:
                         await self._broadcast(f"{lo}@aggTrade", d)
                 if self.bybit_clients:
                     await self._bybit_push(s, sim, trades, now)
+                if self.rng.random() < self.liq_rate:
+                    # synthetic liquidation: Binance all-market and per-symbol streams, Bybit topic
+                    sell = self.rng.random() < 0.55
+                    q = round(self.rng.uniform(0.2, 3.0) * sim.base_qty, 3)
+                    px = f"{sim.mid * (0.999 if sell else 1.001):.2f}"
+                    fo = {"e": "forceOrder", "E": now, "o": {"s": s, "S": "SELL" if sell else "BUY", "o": "LIMIT",
+                                                             "f": "IOC", "q": str(q), "p": px, "ap": px, "X": "FILLED",
+                                                             "l": str(q), "z": str(q), "T": now}}
+                    await self._broadcast("!forceOrder@arr", fo)
+                    await self._broadcast(f"{lo}@forceOrder", fo)
+                    if self.bybit_clients:
+                        self.pending_liq.append({"updateTime": now, "symbol": s, "side": "Buy" if sell else "Sell",
+                                                 "size": str(q), "price": px})
                 if now % 1000 < 100:
                     await self._broadcast(f"{lo}@markPrice@1s", {"e": "markPriceUpdate", "E": now, "s": s,
                                                                  "p": f"{sim.mid:.2f}", "r": "0.00010000",
@@ -195,6 +212,9 @@ class MockExchange:
 
     async def _bybit_push(self, s: str, sim: MarketSim, trades: List[dict], now: int) -> None:
         from . import numeric
+        if s == next(iter(self.sims)):
+            self._liq_out, self.pending_liq = self.pending_liq, []
+        pending = [x for x in getattr(self, "_liq_out", []) if x["symbol"] == s]
         for c in list(self.bybit_clients):
             ws = c["ws"]
             try:
@@ -217,6 +237,9 @@ class MockExchange:
                         await ws.send_json({"topic": topic, "type": "snapshot", "ts": now, "data": [
                             {"T": d["T"], "s": s, "S": "Sell" if d["m"] else "Buy", "v": d["q"], "p": d["p"],
                              "i": f"t-{d['a']}", "BT": False} for d in trades]})
+                    elif kind == "liquidation" and rest == s:
+                        for x in pending:
+                            await ws.send_json({"topic": topic, "type": "snapshot", "ts": now, "data": x})
                     elif kind == "tickers" and rest == s and now % 1000 < 100:
                         data = {"symbol": s, "lastPrice": f"{sim.mid:.2f}", "price24hPcnt": "0.0042",
                                 "turnover24h": f"{12345.6 * sim.mid:.2f}", "volume24h": "12345.6"}
@@ -274,8 +297,10 @@ class MockExchange:
         return web.json_response({"retCode": 0, "result": {"list": [it]}})
 
     async def bybit_tickers(self, request: web.Request) -> web.Response:
-        s = self._sym(request)
-        return web.json_response({"retCode": 0, "result": {"list": [{"symbol": s, "lastPrice": f"{self.sims[s].mid:.2f}"}]}})
+        syms = [self._sym(request)] if request.query.get("symbol") else list(self.sims)
+        return web.json_response({"retCode": 0, "result": {"list": [
+            {"symbol": s, "lastPrice": f"{self.sims[s].mid:.2f}", "turnover24h": f"{1e9 / (i + 1):.0f}"}
+            for i, s in enumerate(syms)]}})
 
     async def bybit_kline(self, request: web.Request) -> web.Response:
         s = self._sym(request)

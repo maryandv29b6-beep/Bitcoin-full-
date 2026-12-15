@@ -162,7 +162,11 @@ class WsConn:
         while True:
             await asyncio.sleep(self.app_ping_s)
             try:
-                await ws.send_json(self.app_ping())
+                payload = self.app_ping()
+                if isinstance(payload, str):
+                    await ws.send_str(payload)     # e.g. OKX expects the plain text "ping"
+                else:
+                    await ws.send_json(payload)
             except Exception:
                 return
 

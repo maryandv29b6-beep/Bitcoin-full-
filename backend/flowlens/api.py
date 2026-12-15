@@ -26,8 +26,9 @@ from .pipeline import MIN_MS, minute_of
 from .screener import Screener, sample_metrics
 from .series import (BASE_MS, DEFAULT_PARAMS, TF_MS, aggregate_candles, aggregate_deriv, aggregate_depth,
                      clean, compute_indicators, grid)
-from .storage import (q_big_orders, q_candles, q_deriv, q_depth, q_first, q_footprint, q_heat, q_quality, q_sizes,
-                      q_walls)
+from . import liqmap
+from .storage import (q_big_orders, q_candles, q_deriv, q_depth, q_first, q_footprint, q_heat, q_market_liq, q_quality,
+                      q_sizes, q_walls)
 
 log = logging.getLogger("flowlens.api")
 
@@ -450,6 +451,92 @@ class Api:
                       "units": {"funding": "fraction per funding period", "basis": "% of spot", "oi": base,
                                 "liquidations": rt.inst.quote}})
 
+    async def liquidations(self, request: web.Request) -> web.Response:
+        """Market-wide liquidations (all symbols) from the configured exchanges."""
+        now = int(time.time() * 1000)
+        hours = max(1, min(168, int(request.query.get("hours") or 48)))
+        srcs = self.c.liq_sources
+        rows = [r for r in await self.storage.run(q_market_liq, now - hours * 3600_000 - 60_000, now + 60_000)
+                if r["exchange"] in srcs]
+        first = min((r["t"] for r in rows), default=None)
+        have_h = (now - first) / 3600_000 if first else 0.0
+        windows = {}
+        for h in (1, 4, 12, 24, 48):
+            if h > hours:
+                continue
+            lo = now - h * 3600_000
+            sel = [r for r in rows if r["t"] >= lo]
+            windows[f"{h}h"] = {"long": sum(r["long_usd"] for r in sel), "short": sum(r["short_usd"] for r in sel),
+                                "partial": have_h < h}
+        hstart = now - now % 3600_000
+        hourly = []
+        for i in range(hours - 1, -1, -1):
+            a = hstart - i * 3600_000
+            sel = [r for r in rows if a <= r["t"] < a + 3600_000]
+            hourly.append({"t": a, "long": sum(r["long_usd"] for r in sel), "short": sum(r["short_usd"] for r in sel)})
+        by_base: Dict[str, List[float]] = {}
+        by_ex: Dict[str, List[float]] = {}
+        for r in rows:
+            if r["t"] < now - 86400_000:
+                continue
+            b = by_base.setdefault(r["base"], [0.0, 0.0])
+            b[0] += r["long_usd"]
+            b[1] += r["short_usd"]
+            x = by_ex.setdefault(r["exchange"], [0.0, 0.0])
+            x[0] += r["long_usd"]
+            x[1] += r["short_usd"]
+        top = sorted(({"base": k, "long": v[0], "short": v[1]} for k, v in by_base.items()),
+                     key=lambda x: -(x["long"] + x["short"]))[:12]
+        recent = [{"exchange": e.exchange, "symbol": e.symbol, "base": e.base, "side": e.side, "price": e.price,
+                   "notional": e.notional, "t": e.t} for e in list(self.c.market_liq.recent)[-40:]
+                  if e.exchange in srcs][::-1]
+        return jresp({"time": now, "hours": hours, "history_hours": round(have_h, 2), "windows": windows,
+                      "hourly": hourly, "top24h": top,
+                      "by_exchange24h": {k: {"long": v[0], "short": v[1]} for k, v in by_ex.items()},
+                      "recent": recent, "feeds": self.c.liq_feeds.status() if self.c.liq_feeds else {},
+                      "demo": self.c.cfg.demo, "units": "USD (quote currency)",
+                      "side": "long = a long position was liquidated, short = a short position was liquidated"})
+
+    def _perp_for(self, rt):
+        if rt.inst.market == "perp":
+            return rt
+        cands = [r for r in self.c.runtimes.values()
+                 if r.inst.market == "perp" and r.inst.base == rt.inst.base and r.iid >= 0 and r.pipeline is not None]
+        cands.sort(key=lambda r: r.inst.exchange != rt.inst.exchange)
+        return cands[0] if cands else None
+
+    async def liqmap_route(self, request: web.Request) -> web.Response:
+        rt = self._rt(request)
+        perp = self._perp_for(rt)
+        cfg = self.c.cfg
+        assumptions = {"leverages": cfg.liqmap_leverages, "mmr": cfg.liqmap_mmr, "days": cfg.liqmap_days,
+                       "model": "new OI opens equal long and short notional at the minute close; split by leverage tiers; "
+                                "falling OI shrinks all open levels proportionally; a level is removed when price reaches it"}
+        if perp is None:
+            return jresp({"available": False, "reason": f"нет собираемого фьючерса на {rt.inst.base}",
+                          "assumptions": assumptions})
+        now = int(time.time() * 1000)
+        t0 = now - int(cfg.liqmap_days * 86400_000)
+        drows = await self.storage.run(q_deriv, perp.iid, t0, now + 60_000)
+        live = {d["t"]: d for d in (perp.pipeline.deriv[m].row() for m in list(perp.pipeline.deriv))}
+        merged = {r["t"]: r for r in drows}
+        for t, d in live.items():
+            if d.get("oi") is not None:
+                merged[t] = d
+        oi_pts = sorted((t, r["oi"]) for t, r in merged.items() if r.get("oi") is not None)
+        crows = await self.storage.run(q_candles, perp.iid, t0, now + 60_000)
+        candles = [(r["t"], r["h"] / SCALE, r["l"] / SCALE, r["c"] / SCALE) for r in crows if r["o"] is not None]
+        if not oi_pts or not candles:
+            return jresp({"available": False, "reason": "мало данных: нужна история открытого интереса и свечей",
+                          "source": perp.inst.key, "assumptions": assumptions})
+        price = perp.pipeline.last_trade.price / SCALE if perp.pipeline.last_trade else candles[-1][3]
+        view_from = int(request.query.get("from") or t0)
+        res = liqmap.build(oi_pts, candles, cfg.liqmap_leverages, cfg.liqmap_mmr, t_from=view_from)
+        summ = liqmap.summarize(res["entries"], price)
+        return jresp({"available": True, "estimate": True, "source": perp.inst.key, "price": price, "time": now,
+                      "history_from": oi_pts[0][0], "oi_points": len(oi_pts), "assumptions": assumptions,
+                      "units": {"notional": perp.inst.quote, "price": perp.inst.quote}, **summ})
+
     async def screener_route(self, request: web.Request) -> web.Response:
         return jresp({"rows": await self.screener.rows(), "time": int(time.time() * 1000),
                       "units": "quote currency of each instrument; spread in bps; dynamics in percentage points",
@@ -696,6 +783,8 @@ class Api:
         r.add_get("/api/big-orders", self.big_orders)
         r.add_get("/api/walls", self.walls)
         r.add_get("/api/context", self.context)
+        r.add_get("/api/liquidations", self.liquidations)
+        r.add_get("/api/liqmap", self.liqmap_route)
         r.add_get("/api/screener", self.screener_route)
         r.add_get("/api/health", self.health)
         r.add_get("/api/settings/{key}", self.get_setting)

@@ -15,7 +15,7 @@ FlowLens/
   config/flowlens.config.example.json   образец настроек
   backend/              сервер на Python: сбор данных, хранение, API
     flowlens/static/    уже собранный веб-интерфейс (Node.js не нужен)
-    tests/              38 автотестов
+    tests/              46 автотестов
     tools/              нагрузочный тест, выгрузка статичного снимка
   frontend/             исходники интерфейса (React + TypeScript)
   docs/                 формулы, архитектура, результаты нагрузки, скриншоты
@@ -28,7 +28,8 @@ FlowLens/
   «Add python.exe to PATH».
 * Исходящий доступ к публичным API (ключи не нужны):
   `api.binance.com`, `stream.binance.com:9443`, `fapi.binance.com`,
-  `fstream.binance.com`, `api.bybit.com`, `stream.bybit.com`.
+  `fstream.binance.com`, `api.bybit.com`, `stream.bybit.com`, `www.okx.com`,
+  `ws.okx.com` (OKX — только для ликвидаций по рынку).
 * Диск: ~8 МБ в сутки на инструмент. По умолчанию 5 инструментов и
   14 дней хранения, это около 0.6 ГБ.
 * Память ~100 МБ, нагрузка на CPU — единицы процентов одного ядра.
@@ -191,7 +192,7 @@ Desktop с `docker compose up -d`.
 ```bash
 cd backend
 pip install -r requirements-dev.txt
-python -m pytest -q                  # 38 тестов, ~20 с
+python -m pytest -q                  # 46 тестов, ~20 с
 python tools/loadtest.py --symbols 10 --seconds 120
 
 cd ../frontend                       # только если правите интерфейс; Node.js 18+

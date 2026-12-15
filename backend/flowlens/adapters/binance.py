@@ -295,11 +295,21 @@ class BinanceAdapter(AdapterBase):
 
     async def _deriv_backfill(self) -> None:
         try:
-            rows = await self.rest.get("/futures/data/openInterestHist",
-                                       {"symbol": self.sym, "period": "5m", "limit": 500}, weight=1)
-            for r in rows:
-                self.rt.pipeline.on_deriv(int(r["timestamp"]), oi=float(r["sumOpenInterest"]),
-                                          oi_value=float(r["sumOpenInterestValue"]))
+            # 5-minute OI history (Binance keeps about a month); pages of 500 back to liqmap_days
+            end = now_ms()
+            start = end - int(min(28.0, self.rt.cfg.liqmap_days) * 86400_000)
+            while end > start:
+                rows = await self.rest.get("/futures/data/openInterestHist",
+                                           {"symbol": self.sym, "period": "5m", "limit": 500, "endTime": end}, weight=1)
+                if not rows:
+                    break
+                for r in rows:
+                    self.rt.pipeline.on_deriv(int(r["timestamp"]), oi=float(r["sumOpenInterest"]),
+                                              oi_value=float(r["sumOpenInterestValue"]))
+                first = min(int(r["timestamp"]) for r in rows)
+                if len(rows) < 500 or first >= end:
+                    break
+                end = first - 1
         except Exception as e:
             self.rt.error(f"openInterestHist: {e}")
         try:

@@ -175,6 +175,14 @@ class Storage:
             [(iid, r["side"], r["price_lo"], r["price_hi"], r["t_start"], r["t_end"], r["max_notional"], r["avg_notional"],
               r["end_reason"]) for r in rows])
 
+    def upsert_market_liq(self, rows: Iterable[dict]) -> None:
+        self.db.executemany(
+            "INSERT OR REPLACE INTO liq_market_1m (exchange,base,t,long_usd,short_usd,long_n,short_n) VALUES (?,?,?,?,?,?,?)",
+            [(r["exchange"], r["base"], r["t"], r["long_usd"], r["short_usd"], r["long_n"], r["short_n"]) for r in rows])
+
+    def purge_market_liq(self, retention_days: float) -> None:
+        self.db.execute("DELETE FROM liq_market_1m WHERE t < ?", (int(time.time() * 1000 - retention_days * 86400_000),))
+
     def quality_event(self, iid: int, kind: str, t_start: int, t_end: Optional[int] = None, detail: str = "") -> None:
         self.db.execute("INSERT INTO quality_events (instrument_id,t_start,t_end,kind,detail) VALUES (?,?,?,?,?)",
                         (iid, t_start, t_end, kind, detail))
@@ -280,6 +288,11 @@ def q_walls(db: sqlite3.Connection, iid: int, t0: int, t1: int, min_notional: fl
         "SELECT side,price_lo,price_hi,t_start,t_end,max_notional,avg_notional,end_reason FROM walls"
         " WHERE instrument_id=? AND t_end>=? AND t_start<? AND max_notional>=? ORDER BY t_start",
         (iid, t0, t1, min_notional))]
+
+
+def q_market_liq(db: sqlite3.Connection, t0: int, t1: int) -> List[dict]:
+    return [dict(r) for r in db.execute(
+        "SELECT exchange,base,t,long_usd,short_usd,long_n,short_n FROM liq_market_1m WHERE t>=? AND t<?", (t0, t1))]
 
 
 def q_quality(db: sqlite3.Connection, iid: int, t0: int, t1: int) -> List[dict]:

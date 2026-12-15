@@ -59,6 +59,7 @@ def main() -> None:
     put(out, "alerts.json", {"rules": [], "metrics": meta.get("alert_metrics", {}), "ops": meta.get("alert_ops", [])})
     put(out, "alerts_log.json", {"log": []})
     put(out, "telegram.json", {"enabled": False, "chat_id": "", "token_set": False, "token_hint": ""})
+    sizes["liquidations"] = put(out, "liquidations.json", get(a.server, "/api/liquidations", hours=48))
     pj = json.dumps(params)
     for it in inst["instruments"]:
         if not it["ready"]:
@@ -84,6 +85,7 @@ def main() -> None:
         sizes[f"big {key}"] = put(out, f"big/{slug(key)}.json", get(a.server, "/api/big-orders", inst=key, **{"from": start}))
         sizes[f"walls {key}"] = put(out, f"walls/{slug(key)}.json", get(a.server, "/api/walls", inst=key, **{"from": start}))
         sizes[f"context {key}"] = put(out, f"context/{slug(key)}.json", get(a.server, "/api/context", inst=key))
+        sizes[f"liqmap {key}"] = put(out, f"liqmap/{slug(key)}.json", get(a.server, "/api/liqmap", inst=key))
     total = sum(sizes.values())
     big = sorted(sizes.items(), key=lambda kv: -kv[1])[:5]
     print(json.dumps({"files": len(sizes) + 3, "total_mb": round(total / 1e6, 2),

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BigOrder, EXCHANGE_LABEL, Instrument, MARKET_LABEL, Wall, fmtCompact, fmtNum, fmtPrice, hhmm } from "./lib";
+import { BigOrder, EXCHANGE_LABEL, Instrument, LiqMapData, LiqMarket, MARKET_LABEL, Wall, ago, fmtCompact, fmtNum, fmtPrice, hhmm } from "./lib";
 import { PANEL_INFO, PanelCfg, Settings, UNAVAILABLE } from "./state";
 
 interface Props {
@@ -15,11 +15,13 @@ interface Props {
   tick?: string;
   quote: string;
   auto: { big: number; wall: number };
+  liqMarket: LiqMarket | null;
+  liqMap: LiqMapData | null;
 }
 
 export function RightColumn(p: Props) {
   const [q, setQ] = useState("");
-  const [tab, setTab] = useState<"inst" | "ev" | "ind">("inst");
+  const [tab, setTab] = useState<"inst" | "ev" | "mkt" | "ind">("inst");
   const groups = useMemo(() => {
     const m = new Map<string, Instrument[]>();
     for (const i of p.instruments) {
@@ -56,9 +58,12 @@ export function RightColumn(p: Props) {
       <div className="seg">
         <button aria-pressed={tab === "inst"} onClick={() => setTab("inst")}>Инструменты</button>
         <button aria-pressed={tab === "ev"} onClick={() => setTab("ev")}>События</button>
+        <button aria-pressed={tab === "mkt"} onClick={() => setTab("mkt")}>Рынок</button>
         <button aria-pressed={tab === "ind"} onClick={() => setTab("ind")}>Индикаторы</button>
       </div>
-      {tab === "ev" ? (
+      {tab === "mkt" ? (
+        <Market lm={p.liqMarket} map={p.liqMap} tick={p.tick} />
+      ) : tab === "ev" ? (
         <Events big={p.big} walls={p.walls} activeWalls={p.activeWalls} settings={{ ...p.settings, bigMin: p.auto.big, wallMin: p.auto.wall }} tick={p.tick} quote={p.quote} />
       ) : tab === "inst" ? (
         <div className="inst-list">
@@ -110,6 +115,8 @@ function IndicatorManager({ settings, update, isPerp, auto }: { settings: Settin
       </div>}
       <label className="ind-row"><input type="checkbox" checked={settings.showBookNow} onChange={(e) => update({ showBookNow: e.target.checked })} />
         <span>Стакан сейчас<small>текущая глубина у шкалы цены</small></span></label>
+      <label className="ind-row"><input type="checkbox" checked={settings.showLiqMap} onChange={(e) => update({ showLiqMap: e.target.checked })} />
+        <span>Карта ликвидаций (оценка)<small>модель по росту открытого интереса и плечам, не реальные позиции</small></span></label>
       <div className="group">Панели (порядок, настройки, удаление)</div>
       {panels.map((pc, i) => {
         const info = PANEL_INFO[pc.kind];
@@ -214,6 +221,92 @@ function Events({ big, walls, activeWalls, settings, tick, quote }: { big: BigOr
         </div>
       )) : <div className="empty small">Пока нет</div>}
       <p className="hint">Крупный ордер — сделки с одним временем биржи и одной стороной агрессора, сведённые в одну заявку (оценка). Стенка — ценовой бакет стакана с суммой не меньше max(порог, 2,5 × 90-й перцентиль).</p>
+    </div>
+  );
+}
+
+function Market({ lm, map, tick }: { lm: LiqMarket | null; map: LiqMapData | null; tick?: string }) {
+  const c = (v: number) => fmtCompact(v).replace(" ", "");
+  const ex = (e: string) => ({ binance: "Binance", okx: "OKX", bybit: "Bybit", demo: "DEMO" }[e] || e);
+  const st = (s: string) => ({ LIVE: "s-LIVE", DEMO: "s-DEMO", STALE: "s-STALE", CONNECTING: "s-CONNECTING" }[s] || "");
+  const hmax = lm ? Math.max(1, ...lm.hourly.map((h) => Math.max(h.long, h.short))) : 1;
+  return (
+    <div className="ev-list">
+      <div className="group">Ликвидации по рынку · все символы</div>
+      {lm ? (
+        <>
+          <div className="feeds">
+            {Object.entries(lm.feeds).map(([k, f]) => (
+              <span key={k} title={f.note + (f.errors.length ? ` · ${f.errors[f.errors.length - 1][1]}` : "")}>
+                <span className={"dot " + st(f.status)} /> {ex(k)} <span className="muted">{f.events}</span>
+              </span>
+            ))}
+          </div>
+          <table className="mini">
+            <thead><tr><th /><th>лонги</th><th>шорты</th><th>баланс</th></tr></thead>
+            <tbody>{Object.entries(lm.windows).map(([w, v]) => {
+              const tot = v.long + v.short || 1;
+              return (
+                <tr key={w}>
+                  <td>{w.replace("h", " ч")}</td>
+                  <td className="num dn">{v.partial ? "≥ " : ""}{fmtCompact(v.long)}</td>
+                  <td className="num up">{v.partial ? "≥ " : ""}{fmtCompact(v.short)}</td>
+                  <td><span className="bal"><i className="l" style={{ width: `${(v.long / tot) * 100}%` }} /><i className="s" style={{ width: `${(v.short / tot) * 100}%` }} /></span></td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+          <div className="hist" title="По часам за 48 ч: лонги вверх, шорты вниз">
+            {lm.hourly.map((h) => (
+              <span key={h.t} className="hcol" title={`${hhmm(h.t)}: лонги ${fmtCompact(h.long)}, шорты ${fmtCompact(h.short)}`}>
+                <span className="top"><i className="l" style={{ height: `${(h.long / hmax) * 100}%` }} /></span>
+                <span className="bot"><i className="s" style={{ height: `${(h.short / hmax) * 100}%` }} /></span>
+              </span>
+            ))}
+          </div>
+          <div className="muted small">по часам, 48 ч: лонги вверх, шорты вниз{lm.history_hours < 48 ? ` · данные за ${fmtNum(lm.history_hours, 1)} ч` : ""}</div>
+          <table className="mini">
+            <thead><tr><th>24 ч</th><th>лонги</th><th>шорты</th></tr></thead>
+            <tbody>{lm.top24h.map((t) => (
+              <tr key={t.base}><td><b>{t.base}</b></td><td className="num dn">{fmtCompact(t.long)}</td><td className="num up">{fmtCompact(t.short)}</td></tr>
+            ))}</tbody>
+          </table>
+          <p className="hint">Суммы в USD по сделкам ликвидации. {Object.values(lm.feeds).map((f) => f.note).filter(Boolean).join(". ")}.</p>
+        </>
+      ) : <div className="empty small">Загрузка…</div>}
+
+      <div className="group">Ключевые уровни карты ликвидаций · оценка</div>
+      {map && map.available && map.key_levels ? (
+        <>
+          <table className="mini">
+            <thead><tr><th>уровень</th><th>цена</th><th>от цены</th><th>$</th></tr></thead>
+            <tbody>
+              {map.key_levels.filter((k) => k.side === "short").map((k) => (
+                <tr key={"s" + k.price}><td className="up">▲ шорты</td><td className="num">{fmtPrice(k.price, tick)}</td><td className="num">+{fmtNum(k.dist_pct, 1)}%</td><td className="num">{fmtCompact(k.notional)}</td></tr>
+              ))}
+              <tr className="pricerow"><td>цена</td><td className="num"><b>{fmtPrice(map.price ?? null, tick)}</b></td><td colSpan={2} className="muted">{map.time ? ago(map.time) : ""}</td></tr>
+              {map.key_levels.filter((k) => k.side === "long").map((k) => (
+                <tr key={"l" + k.price}><td className="dn">▼ лонги</td><td className="num">{fmtPrice(k.price, tick)}</td><td className="num">{fmtNum(k.dist_pct, 1)}%</td><td className="num">{fmtCompact(k.notional)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          {map.moves && (
+            <table className="mini">
+              <thead><tr><th>ход</th>{map.moves.map((m) => <th key={m.move_pct}>{Math.round(m.move_pct)}%</th>)}</tr></thead>
+              <tbody>
+                <tr><td className="up">▲</td>{map.moves.map((m) => <td key={m.move_pct} className="num">{c(m.up)}</td>)}</tr>
+                <tr><td className="dn">▼</td>{map.moves.map((m) => <td key={m.move_pct} className="num">{c(m.down)}</td>)}</tr>
+              </tbody>
+            </table>
+          )}
+          {map.skew && map.skew.map((k) => (
+            <div key={k.range_pct} className="small">±{k.range_pct}%: лонги ниже {fmtCompact(k.longs_below)} / шорты выше {fmtCompact(k.shorts_above)} · {k.ratio === null ? "—" : fmtNum(k.ratio, 2)}</div>
+          ))}
+          <p className="hint">Оценка, а не реальные позиции: рост открытого интереса ({map.source}) делится поровну на лонги и шорты,
+            по плечам {map.assumptions.leverages.map((l) => `${l[0]}× ${Math.round(l[1] * 100)}%`).join(", ")}, поддерживающая маржа {map.assumptions.mmr * 100}%;
+            уровень снимается, когда цена до него дошла.</p>
+        </>
+      ) : <div className="empty small">{map ? map.reason || "Нет данных" : "Загрузка…"}</div>}
     </div>
   );
 }

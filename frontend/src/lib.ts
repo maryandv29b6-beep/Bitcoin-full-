@@ -76,6 +76,27 @@ export interface ContextPerp {
   basis_pct: Num; basis_vs: string | null; oi: Num; oi_value: Num; oi_change_1h_pct: Num; oi_change_24h_pct: Num; demo: boolean;
 }
 
+export interface LiqWindow { long: number; short: number; partial: boolean }
+export interface LiqMarket {
+  time: number; hours: number; history_hours: number; demo: boolean;
+  windows: Record<string, LiqWindow>;
+  hourly: { t: number; long: number; short: number }[];
+  top24h: { base: string; long: number; short: number }[];
+  by_exchange24h: Record<string, { long: number; short: number }>;
+  recent: { exchange: string; symbol: string; base: string; side: "long" | "short"; price: number; notional: number; t: number }[];
+  feeds: Record<string, { status: string; events: number; last_event: number | null; since: number | null; errors: [number, string][]; note: string }>;
+}
+export interface LiqMapData {
+  available: boolean; reason?: string; estimate?: boolean; source?: string; price?: number; time?: number;
+  history_from?: number; oi_points?: number;
+  assumptions: { leverages: number[][]; mmr: number; days: number; model: string };
+  key_levels?: { side: "long" | "short"; price: number; dist_pct: number; notional: number }[];
+  moves?: { move_pct: number; up: number; down: number }[];
+  skew?: { range_pct: number; longs_below: number; shorts_above: number; ratio: number | null }[];
+  streaks?: { side: "long" | "short"; price: number; t_open: number; t_end: number | null; notional: number }[];
+  bucket_width?: number;
+}
+
 export interface ContextData {
   base: string; quote: string; time: number; perps: ContextPerp[];
   spots: { key: string; exchange: string; price: Num }[];
@@ -105,6 +126,8 @@ function snapshotFile(path: string, p: Record<string, string | number | undefine
     case "/api/big-orders": return `data/big/${inst}.json`;
     case "/api/walls": return `data/walls/${inst}.json`;
     case "/api/context": return `data/context/${inst}.json`;
+    case "/api/liquidations": return "data/liquidations.json";
+    case "/api/liqmap": return `data/liqmap/${inst}.json`;
     case "/api/health": return "data/health.json";
     case "/api/alerts": return "data/alerts.json";
     case "/api/alerts/log": return "data/alerts_log.json";
@@ -155,6 +178,8 @@ export const api = {
   walls: (inst: string, from: number) =>
     getJSON<{ walls: Wall[]; active: Wall[]; threshold_now: number | null; min_floor: number | null }>("/api/walls", { inst, from }),
   context: (inst: string) => getJSON<ContextData>("/api/context", { inst }),
+  liquidations: (hours = 48) => getJSON<LiqMarket>("/api/liquidations", { hours }),
+  liqmap: (inst: string) => getJSON<LiqMapData>("/api/liqmap", { inst }),
   health: () => getJSON<Record<string, unknown>>("/api/health"),
   getSetting: (key: string) => getJSON<{ value: unknown }>(`/api/settings/${key}`),
   putSetting: (key: string, value: unknown) => sendJSON("PUT", `/api/settings/${key}`, { value }),

@@ -5,7 +5,7 @@ import { PanelCanvas, PanelModel, buildPanel, legendValues } from "./chart/Panel
 import { HoverBus, TimeScale } from "./chart/engine";
 import { Alerts, Screener, SettingsDrawer } from "./Pages";
 import { RightColumn } from "./Side";
-import { BASES, BigOrder, ChartData, ContextData, EXCHANGE_LABEL, Footprint, Instrument, Live, LiveMsg, MARKET_LABEL, Profile, RANGES, SNAPSHOT, TF_MS, Wall,
+import { BASES, BigOrder, ChartData, ContextData, EXCHANGE_LABEL, LiqMapData, LiqMarket, Footprint, Instrument, Live, LiveMsg, MARKET_LABEL, Profile, RANGES, SNAPSHOT, TF_MS, Wall,
   ago, api, dateTime, fmtCompact, fmtNum, fmtPrice, fmtSigned } from "./lib";
 import { PANEL_INFO, Settings, TABS, loadLocal, loadRemote, merge, save } from "./state";
 
@@ -43,6 +43,8 @@ export default function App() {
   const [walls, setWalls] = useState<Wall[]>([]);
   const [activeWalls, setActiveWalls] = useState<Wall[]>([]);
   const [ctx, setCtx] = useState<ContextData | null>(null);
+  const [liqMarket, setLiqMarket] = useState<LiqMarket | null>(null);
+  const [liqMap, setLiqMap] = useState<LiqMapData | null>(null);
   const bigRef = useRef<BigOrder[]>([]);
   bigRef.current = big;
   const [now, setNow] = useState(Date.now());
@@ -150,6 +152,23 @@ export default function App() {
     return () => { stop = true; window.clearInterval(id); };
   }, [inst?.key, inst?.ready]);
   useEffect(() => { scale.rightPad = settings.showBookNow ? 12 : 5; scale.emit(); }, [settings.showBookNow]);
+  // market-wide liquidations (all instruments) and the liquidation map estimate of this instrument
+  useEffect(() => {
+    let stop = false;
+    const get = () => api.liquidations(48).then((d) => { if (!stop) setLiqMarket(d); }).catch(() => undefined);
+    get();
+    const id = SNAPSHOT ? 0 : window.setInterval(get, 30_000);
+    return () => { stop = true; window.clearInterval(id); };
+  }, []);
+  useEffect(() => {
+    if (!inst || !inst.ready) return;
+    let stop = false;
+    const get = () => api.liqmap(inst.key).then((d) => { if (!stop) setLiqMap(d); }).catch(() => undefined);
+    setLiqMap(null);
+    get();
+    const id = SNAPSHOT ? 0 : window.setInterval(get, 60_000);
+    return () => { stop = true; window.clearInterval(id); };
+  }, [inst?.key, inst?.ready]);
   // display thresholds: 0 means automatic (largest 20 % of the loaded orders, walls above the median size)
   const viewSettings = useMemo(() => {
     const q = (vals: number[], k: number) => { const v = [...vals].sort((a, b) => a - b); return v.length ? v[Math.floor(v.length * k)] : 0; };
@@ -406,7 +425,7 @@ export default function App() {
                   {!scale.follow && <span className="muted small">история · автопрокрутка выкл.</span>}
                 </div>
                 <MainChart scale={scale} hover={hover} data={data} version={version} heat={heat} fp={fp} profile={profile} live={live}
-                  big={big} walls={activeWalls.length ? [...walls, ...activeWalls] : walls}
+                  big={big} walls={activeWalls.length ? [...walls, ...activeWalls] : walls} liqmap={liqMap}
                   settings={viewSettings} tick={inst?.tickSize || "0.01"} onHover={onHover} yManual={yManual} setYManual={setYManual} />
                 <Minimap scale={scale} times={data?.t || []} closes={data?.candles.c || []} version={version} />
               </div>
@@ -462,7 +481,7 @@ export default function App() {
             {mobileRight && <button className="drawer-close mobile-only" onClick={() => setMobileRight(false)} aria-label="Закрыть">×</button>}
             <RightColumn instruments={instruments} statuses={statuses} settings={settings} update={update} openInst={openInst} isPerp={isPerp}
               big={big} walls={walls} activeWalls={activeWalls} tick={inst?.tickSize} quote={inst?.quote || ""}
-              auto={{ big: viewSettings.bigMin, wall: viewSettings.wallMin }} />
+              auto={{ big: viewSettings.bigMin, wall: viewSettings.wallMin }} liqMarket={liqMarket} liqMap={liqMap} />
           </div>
         )}
       </div>

@@ -44,7 +44,8 @@ async def scenario(tmp_path):
                  binance_perp_rest=f"http://127.0.0.1:{mport}", binance_perp_ws_public=f"ws://127.0.0.1:{mport}/public",
                  binance_perp_ws_market=f"ws://127.0.0.1:{mport}/market",
                  kline_backfill_days=0.05, stale_after_s=5, reconnect_after_s=10, flush_ms=500,
-                 big_order_usd=20_000)
+                 big_order_usd=20_000, liq_feeds=["binance", "bybit"],
+                 bybit_rest=f"http://127.0.0.1:{mport}", bybit_ws=f"ws://127.0.0.1:{mport}")
     storage = Storage(cfg.db_path)
     col = Collector(cfg, storage)
     await col.start()
@@ -94,9 +95,13 @@ async def scenario(tmp_path):
                 res["fp"] = await r.json()
             async with s.get(f"{base}/api/screener") as r:
                 res["screener"] = await r.json()
-            for name in ("big-orders", "walls", "context"):
+            for name in ("big-orders", "walls", "context", "liqmap"):
                 async with s.get(f"{base}/api/{name}", params={"inst": "binance:spot:BTCUSDT"}) as r:
                     res[name] = (r.status, await r.json())
+            assert await wait_for(lambda: col.market_liq.counts.get("binance", 0) > 0 and col.market_liq.counts.get("bybit", 0) > 0, 20)
+            col.flush_market_liq()
+            async with s.get(f"{base}/api/liquidations", params={"hours": 4}) as r:
+                res["liquidations"] = (r.status, await r.json())
             async with s.get(f"{base}/api/health") as r:
                 res["health"] = await r.json()
             async with s.ws_connect(f"{base}/api/stream") as ws:
@@ -177,4 +182,11 @@ def test_end_to_end_with_faults(tmp_path):
     perp = ctx["perps"][0]
     assert perp["key"] == "binance:perp:BTCUSDT" and perp["funding"] == 0.0001 and perp["basis_pct"] is not None
     assert perp["oi"] == 81234.5
+    st, lq = res["liquidations"]
+    assert st == 200 and set(lq["by_exchange24h"]) == {"binance", "bybit"}
+    w = lq["windows"]["1h"]
+    assert w["long"] + w["short"] > 0 and lq["top24h"][0]["base"] == "BTC"
+    assert lq["feeds"]["binance"]["status"] == "LIVE" and lq["recent"]
+    st, lm = res["liqmap"]
+    assert st == 200 and "assumptions" in lm   # the 30-second run may not have enough OI history
     assert res["perp_deriv"].open_interest == 81234.5

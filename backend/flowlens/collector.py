@@ -21,6 +21,7 @@ from .book import LocalBook
 from .config import Config, InstrumentCfg
 from .models import DerivState, Instrument, Trade
 from .pipeline import MIN_MS, Pipeline, minute_of
+from .liqfeed import LiqFeeds, MarketLiq
 from .recorder import Recorder
 from .storage import Storage
 from .sync import BinanceFuturesSync, BinanceSpotSync, BybitSync
@@ -300,6 +301,13 @@ class Collector:
         self.tick_count = 0
         self.tick_lag_ms: Deque[float] = deque(maxlen=120)
         self.flush_ms_hist: Deque[float] = deque(maxlen=120)
+        self.market_liq = MarketLiq()
+        self.liq_feeds: Optional[LiqFeeds] = None
+
+    @property
+    def liq_sources(self) -> List[str]:
+        """Exchanges whose market-wide liquidations this run collects (DEMO never mixes with real)."""
+        return ["demo"] if self.cfg.demo else list(self.cfg.liq_feeds)
 
     def rest(self, key: str, base: str, budget: int, header: Optional[str]) -> RestClient:
         if key not in self._rest:
@@ -314,11 +322,19 @@ class Collector:
             rt = InstrumentRuntime(self, icfg)
             self.runtimes[rt.inst.key] = rt
             self.tasks.append(asyncio.ensure_future(rt.start()))
+        if self.liq_sources:
+            if self.cfg.demo:
+                self.storage.db.execute("DELETE FROM liq_market_1m WHERE exchange='demo'")
+            self.liq_feeds = LiqFeeds(self.cfg, self.session, self.rest, self.market_liq)
+            await self.liq_feeds.start()
         self.tasks.append(asyncio.ensure_future(self._tick_loop()))
         self.tasks.append(asyncio.ensure_future(self._flush_loop()))
         self.tasks.append(asyncio.ensure_future(self._purge_loop()))
 
     async def stop(self) -> None:
+        if self.liq_feeds:
+            self.liq_feeds.stop()
+            self.flush_market_liq()
         for rt in self.runtimes.values():
             rt.stop()
             if rt.pipeline:
@@ -358,7 +374,17 @@ class Collector:
                     except Exception as e:
                         rt.error(f"flush: {e}")
                         log.exception("flush failed")
+            try:
+                self.flush_market_liq()
+            except Exception as e:  # pragma: no cover
+                log.warning("market liquidations flush failed: %s", e)
             self.flush_ms_hist.append((time.perf_counter() - t0) * 1000)
+
+    def flush_market_liq(self) -> None:
+        rows = self.market_liq.take_dirty()
+        if rows:
+            self.storage.upsert_market_liq(rows)
+        self.market_liq.evict(now_ms())
 
     def flush_runtime(self, rt: InstrumentRuntime) -> None:
         p = rt.pipeline
@@ -397,6 +423,7 @@ class Collector:
             await asyncio.sleep(3600)
             try:
                 self.storage.purge(self.cfg.retention_days)
+                self.storage.purge_market_liq(self.cfg.liq_retention_days)
             except Exception as e:  # pragma: no cover
                 log.warning("purge failed: %s", e)
 
@@ -419,4 +446,5 @@ class Collector:
             "rest": {k: {"requests": c.requests, "errors": c.errors, "server_weight": c.server_used}
                      for k, c in self._rest.items()},
             "instruments": {k: rt.live_status() for k, rt in self.runtimes.items()},
+            "liquidation_feeds": self.liq_feeds.status() if self.liq_feeds else {},
         }

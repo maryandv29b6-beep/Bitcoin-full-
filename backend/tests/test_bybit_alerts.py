@@ -36,7 +36,7 @@ async def bybit_scenario(tmp_path):
                  instruments=[{"exchange": "bybit", "market": "spot", "symbol": "BTCUSDT", "depth": 200},
                               {"exchange": "bybit", "market": "perp", "symbol": "BTCUSDT", "depth": 500}],
                  bybit_rest=f"http://127.0.0.1:{mport}", bybit_ws=f"ws://127.0.0.1:{mport}",
-                 kline_backfill_days=0.02, flush_ms=500)
+                 kline_backfill_days=0.02, flush_ms=500, liq_feeds=[])
     storage = Storage(cfg.db_path)
     col = Collector(cfg, storage)
     await col.start()

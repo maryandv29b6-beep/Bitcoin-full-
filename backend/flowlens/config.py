@@ -49,6 +49,13 @@ class Config:
     sample_ms: int = 1000                 # book sampling period
     heatmap_range_pct: float = 3.0        # heatmap rows recorded within ±% of mid
     big_order_usd: float = 250_000.0      # taker orders at least this large are stored as events
+    liq_feeds: List[str] = field(default_factory=lambda: ["binance", "okx", "bybit"])  # market-wide liquidations
+    bybit_liq_symbols: int = 50           # Bybit: most traded USDT perpetuals to subscribe
+    liq_retention_days: float = 7.0
+    liqmap_days: float = 7.0              # history used by the liquidation map estimate
+    # leverage tiers and their share of newly opened interest (estimate assumptions)
+    liqmap_leverages: List[List[float]] = field(default_factory=lambda: [[10, 0.30], [25, 0.30], [50, 0.25], [100, 0.15]])
+    liqmap_mmr: float = 0.005             # maintenance margin rate used for liquidation prices
     wall_usd: float = 1_000_000.0         # floor for walls (also >= 5x the median bucket)
     kline_backfill_days: float = 3.0      # candle history from exchange klines at startup
     retention_days: float = 14.0
@@ -70,6 +77,8 @@ class Config:
     binance_perp_ws_public: str = "wss://fstream.binance.com/public"
     binance_perp_ws_market: str = "wss://fstream.binance.com/market"
     bybit_rest: str = "https://api.bybit.com"
+    okx_rest: str = "https://www.okx.com"
+    okx_ws: str = "wss://ws.okx.com:8443"
     bybit_ws: str = "wss://stream.bybit.com"
     binance_weight_limit: int = 6000      # REQUEST_WEIGHT per minute (spot); we use at most 70%
     static_dir: Optional[str] = None

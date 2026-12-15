@@ -185,10 +185,22 @@ class BybitAdapter(AdapterBase):
 
     async def _deriv_backfill(self) -> None:
         try:
-            d = await self.rest.get("/v5/market/open-interest", {"category": "linear", "symbol": self.sym,
-                                                                  "intervalTime": "5min", "limit": 200})
-            for r in d.get("result", {}).get("list") or []:
-                self.rt.pipeline.on_deriv(int(r["timestamp"]), oi=float(r["openInterest"]))
+            # 5-minute OI history in pages of 200 back to liqmap_days
+            end = now_ms()
+            start = end - int(self.rt.cfg.liqmap_days * 86400_000)
+            while end > start:
+                d = await self.rest.get("/v5/market/open-interest", {"category": "linear", "symbol": self.sym,
+                                                                      "intervalTime": "5min", "limit": 200,
+                                                                      "startTime": start, "endTime": end})
+                rows = d.get("result", {}).get("list") or []
+                if not rows:
+                    break
+                for r in rows:
+                    self.rt.pipeline.on_deriv(int(r["timestamp"]), oi=float(r["openInterest"]))
+                first = min(int(r["timestamp"]) for r in rows)
+                if len(rows) < 200 or first >= end:
+                    break
+                end = first - 1
         except Exception as e:
             self.rt.error(f"open-interest: {e}")
         try:

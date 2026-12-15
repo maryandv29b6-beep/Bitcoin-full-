@@ -50,7 +50,7 @@ async def run(n: int, seconds: int, levels: int) -> dict:
     await asyncio.sleep(2.0)
     tmp = tempfile.mkdtemp()
     cfg = Config(db_path=f"{tmp}/load.db", instruments=[{"exchange": "binance", "market": "spot", "symbol": s, "depth": 5000} for s in syms],
-                 binance_spot_rest=f"http://127.0.0.1:{port}", binance_spot_ws=f"ws://127.0.0.1:{port}", kline_backfill_days=0.01)
+                 binance_spot_rest=f"http://127.0.0.1:{port}", binance_spot_ws=f"ws://127.0.0.1:{port}", kline_backfill_days=0.01, liq_feeds=[])
     storage = Storage(cfg.db_path)
     col = Collector(cfg, storage)
     await col.start()

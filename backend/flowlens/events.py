@@ -67,8 +67,10 @@ class BigOrderTracker:
         if c is None or c["notional"] < self.min_notional:
             return
         qty = c["qty"] / SCALE
+        lo, hi = c["p_min"] / SCALE, c["p_max"] / SCALE
+        vwap = c["notional"] / qty if qty else c["p_first"] / SCALE
         rec = {"t": c["t"], "side": "buy" if c["side"] == BUY else "sell",
-               "price": c["notional"] / qty if qty else c["p_first"] / SCALE,
+               "price": min(hi, max(lo, vwap)),            # keep float rounding inside the fill range
                "p_min": c["p_min"] / SCALE, "p_max": c["p_max"] / SCALE,
                "qty": qty, "notional": c["notional"], "fills": c["fills"], "records": c["records"]}
         self.out.append(rec)

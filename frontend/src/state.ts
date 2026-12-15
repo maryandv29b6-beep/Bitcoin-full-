@@ -51,6 +51,7 @@ export interface Settings {
   wallMin: number;         // display threshold, quote units (0 = auto: walls above the median size)
   wallMinDur: number;      // seconds a wall must have stood to be shown
   showBookNow: boolean;    // current book profile at the price scale
+  showLiqMap: boolean;     // estimated liquidation levels from open interest
   fpMetric: "volume" | "delta" | "buysell" | "trades" | "tdelta";
   fpStep: number | null;
   heatAgg: "mean" | "max";
@@ -86,6 +87,7 @@ export const DEFAULT_SETTINGS: Settings = {
   wallMin: 0,
   wallMinDur: 120,
   showBookNow: true,
+  showLiqMap: true,
   fpMetric: "delta",
   fpStep: null,
   heatAgg: "mean",
