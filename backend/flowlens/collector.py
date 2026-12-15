@@ -105,7 +105,9 @@ class InstrumentRuntime:
             self.storage.clear_instrument(self.iid)
         self.pipeline = Pipeline(inst, self.book, fp_step=int(self.meta["footprint_step"]),
                                  heat_step=int(self.meta["heatmap_step"]), heat_pct=self.cfg.heatmap_range_pct,
-                                 sample_ms=self.cfg.sample_ms)
+                                 sample_ms=self.cfg.sample_ms,
+                                 big_min_usd=self.icfg.big_order_usd or self.cfg.big_order_usd,
+                                 wall_min_usd=self.icfg.wall_usd or self.cfg.wall_usd)
         self.started = True
         self.spawn(self.adapter.run())
 
@@ -374,6 +376,12 @@ class Collector:
         drv = p.take_dirty_deriv()
         if drv:
             rt.storage.upsert_deriv(rt.iid, drv)
+        big = p.take_big_orders()
+        if big:
+            rt.storage.insert_big_orders(rt.iid, big)
+        walls = p.take_walls()
+        if walls:
+            rt.storage.insert_walls(rt.iid, walls)
         if rt.recorder:
             rt.recorder.flush()
         p.evict(now_ms())

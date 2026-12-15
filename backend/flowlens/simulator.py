@@ -46,7 +46,7 @@ class MarketSim:
         self.burst_side = 1
         self.burst_amp = 1.0
         self.burst_drift = 0.0  # fraction per second during a burst
-        self.walls: List[Tuple[int, int, int]] = []   # (side, price, qty)
+        self.walls: Dict[int, int] = {}   # resting wall price -> side (1 bid, -1 ask); churn leaves them alone
         self._build()
 
     # ---- helpers -------------------------------------------------------------
@@ -114,44 +114,78 @@ class MarketSim:
         changes_b: Dict[int, int] = {}
         changes_a: Dict[int, int] = {}
         trades: List[dict] = []
-        # trades: aggressive flow hits the book in the direction of the move
+        # trades: aggressive flow hits the book in the direction of the move.
+        # Each small taker order gets its own time inside the step; a sweep (one large
+        # taker order eating several levels) produces several aggTrades with the same time.
         n_tr = self._poisson(self.trade_rate * dt * amp)
+        events: List[Tuple[int, bool, float, bool]] = []      # (time, buy, base qty, sweep)
         for _ in range(n_tr):
             buy = rng.random() < (0.5 + 0.18 * side + (0.1 if ret > 0 else -0.1))
             qty = min(25.0, self.base_qty * 0.08 * rng.paretovariate(1.6) * amp)
+            events.append((now - dt_ms + 1 + int(rng.random() * dt_ms), buy, qty, False))
+        n_sw = self._poisson(dt / 75.0 * (1.0 + 0.35 * (amp - 1.0)))
+        for _ in range(n_sw):
+            buy = rng.random() < (0.5 + 0.2 * side)
+            qty = min(self.base_qty * 120, self.base_qty * 3.0 * rng.paretovariate(1.25))
+            events.append((now - dt_ms + 1 + int(rng.random() * dt_ms), buy, qty, True))
+        events.sort(key=lambda e: e[0])
+        for t_tr, buy, qty, sweep in events:
             book = self.asks if buy else self.bids
-            if not book:
-                continue
-            best = min(book) if buy else max(book)
-            q_int = self._q(qty)
-            avail = book[best]
-            fill = min(q_int, avail)
-            if fill <= 0:
-                continue
-            left = avail - fill
-            if left > 0:
-                book[best] = left
-            else:
-                del book[best]
-            (changes_a if buy else changes_b)[best] = left
-            self.agg_id += 1
-            n_fills = 1 + int(rng.random() * 3)
-            trades.append({"e": "aggTrade", "E": now, "s": self.symbol, "a": self.agg_id,
-                           "p": numeric.fmt(best), "q": numeric.fmt(fill), "f": self.trade_id + 1,
-                           "l": self.trade_id + n_fills, "T": now, "m": not buy, "M": True})
-            self.trade_id += n_fills
-        # move the book with the mid: remove crossed levels, keep the touch filled
+            ch = changes_a if buy else changes_b
+            q_left = self._q(qty)
+            levels = 0
+            p_last = None
+            while q_left > 0 and book and levels < (25 if sweep else 1):
+                best = min(book) if buy else max(book)
+                if abs(best / 1e8 - self.mid) > self.mid * 0.003:
+                    break                     # no taker eats through a hole in the book
+                avail = book[best]
+                fill = min(q_left, avail)
+                left = avail - fill
+                if left > 0:
+                    book[best] = left
+                else:
+                    del book[best]
+                ch[best] = left
+                q_left -= fill
+                levels += 1
+                p_last = best
+                self.agg_id += 1
+                n_fills = 1 + int(rng.random() * (6 if sweep else 3))
+                trades.append({"e": "aggTrade", "E": now, "s": self.symbol, "a": self.agg_id,
+                               "p": numeric.fmt(best), "q": numeric.fmt(fill), "f": self.trade_id + 1,
+                               "l": self.trade_id + n_fills, "T": t_tr, "m": not buy, "M": True})
+                self.trade_id += n_fills
+            if sweep and p_last is not None:
+                # the sweep pulls the mid toward its last fill, at most 0.05 % per sweep
+                px = p_last / 1e8
+                cap = self.mid * 0.0005
+                new_mid = min(max(new_mid, min(px, self.mid + cap)), self.mid + cap) if buy \
+                    else max(min(new_mid, max(px, self.mid - cap)), self.mid - cap)
+        # move the book with the mid: levels the price moved through are executed by
+        # taker trades (price cannot pass resting liquidity without trading it)
         self.mid = new_mid
         bid_lim = self._p(self.mid - self.spacing * 0.5)
         ask_lim = self._p(self.mid + self.spacing * 0.5)
+        crossed: List[Tuple[bool, int, int]] = []
         if self.bids and max(self.bids) >= bid_lim:
-            for p in [p for p in self.bids if p >= bid_lim]:
-                del self.bids[p]
+            for p in sorted((p for p in self.bids if p >= bid_lim), reverse=True):
+                crossed.append((False, p, self.bids.pop(p)))
                 changes_b[p] = 0
         if self.asks and min(self.asks) <= ask_lim:
-            for p in [p for p in self.asks if p <= ask_lim]:
-                del self.asks[p]
+            for p in sorted(p for p in self.asks if p <= ask_lim):
+                crossed.append((True, p, self.asks.pop(p)))
                 changes_a[p] = 0
+        if crossed:
+            t_x = now - dt_ms // 2
+            for buy, p, q in crossed:
+                self.agg_id += 1
+                n_fills = 1 + int(rng.random() * 4)
+                trades.append({"e": "aggTrade", "E": now, "s": self.symbol, "a": self.agg_id,
+                               "p": numeric.fmt(p), "q": numeric.fmt(q), "f": self.trade_id + 1,
+                               "l": self.trade_id + n_fills, "T": t_x, "m": not buy, "M": True})
+                self.trade_id += n_fills
+                t_x += 1
         for k in range(1, 6):
             for sd, book, ch in ((1, self.bids, changes_b), (-1, self.asks, changes_a)):
                 p = self._grid(self.mid - sd * k * self.spacing)
@@ -165,6 +199,8 @@ class MarketSim:
             sd = 1 if rng.random() < 0.5 else -1
             dist = min(0.05, rng.expovariate(1 / 0.004)) + self.spacing / self.mid
             p = self._grid(self.mid * (1 - dist) if sd > 0 else self.mid * (1 + dist))
+            if p in self.walls:
+                continue
             book = self.bids if sd > 0 else self.asks
             ch = changes_b if sd > 0 else changes_a
             if p in book:
@@ -179,14 +215,24 @@ class MarketSim:
                 q = self._q(self._depth_qty(dist, sd))
                 book[p] = q
                 ch[p] = q
-        # occasional large resting walls
-        if rng.random() < 0.002 * dt_ms / 100:
+        # large resting walls: appear now and then, stay until price trades through them
+        # or until they are pulled (mean lifetime ~6 min)
+        for p, sd in list(self.walls.items()):
+            book = self.bids if sd > 0 else self.asks
+            if p not in book:
+                del self.walls[p]                      # executed when price moved through it
+            elif rng.random() < dt / 360.0:
+                del book[p]
+                (changes_b if sd > 0 else changes_a)[p] = 0
+                del self.walls[p]
+        if rng.random() < dt / 25.0 and len(self.walls) < 8:
             sd = 1 if rng.random() < 0.5 else -1
-            dist = rng.uniform(0.001, 0.009)
+            dist = rng.uniform(0.0015, 0.008)
             p = self._grid(self.mid * (1 - dist) if sd > 0 else self.mid * (1 + dist))
             q = self._q(self.base_qty * rng.uniform(30, 120))
             (self.bids if sd > 0 else self.asks)[p] = q
             (changes_b if sd > 0 else changes_a)[p] = q
+            self.walls[p] = sd
         self._trim(changes_b, changes_a)
         if not changes_b and not changes_a:
             return None, trades

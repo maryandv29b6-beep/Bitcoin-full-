@@ -21,6 +21,8 @@ class InstrumentCfg:
     heatmap_step: Optional[str] = None
     footprint_step: Optional[str] = None
     depth: Optional[int] = None          # Bybit orderbook depth / Binance snapshot limit
+    big_order_usd: Optional[float] = None  # large market order threshold, quote units
+    wall_usd: Optional[float] = None       # minimum wall size (bucket notional), quote units
 
 
 DEFAULT_INSTRUMENTS = [
@@ -46,6 +48,8 @@ class Config:
     instruments: List[Dict[str, Any]] = field(default_factory=lambda: [dict(x) for x in DEFAULT_INSTRUMENTS])
     sample_ms: int = 1000                 # book sampling period
     heatmap_range_pct: float = 3.0        # heatmap rows recorded within ±% of mid
+    big_order_usd: float = 250_000.0      # taker orders at least this large are stored as events
+    wall_usd: float = 1_000_000.0         # floor for walls (also >= 5x the median bucket)
     kline_backfill_days: float = 3.0      # candle history from exchange klines at startup
     retention_days: float = 14.0
     flush_ms: int = 2000

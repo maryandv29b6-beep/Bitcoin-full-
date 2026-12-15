@@ -179,3 +179,12 @@ label.check { display: inline-flex; gap: 5px; align-items: center; color: var(--
   .chart-head { top: 22px; }
   .ohlc span:nth-child(-n+3) { display: none; }
 }
+
+/* context bar and events */
+.ctxbar { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 4px max(12px, env(safe-area-inset-right, 0px)) 4px max(12px, env(safe-area-inset-left, 0px));
+  border-bottom: 1px solid var(--line); background: var(--bg); font: 11px var(--f-num); font-variant-numeric: tabular-nums; color: var(--fg); }
+.ctxbar .k { color: var(--accent); margin-right: 4px; text-transform: none; }
+.ev-list { overflow-y: auto; padding: 6px 8px 16px; flex: 1; }
+.ev-row { display: grid; grid-template-columns: 54px 1fr 70px 1.2fr; gap: 6px; align-items: baseline; padding: 3px 2px; font-size: 11.5px; border-bottom: 1px solid var(--line); }
+.ev-row .num { font-size: 11px; }
+.right > .seg button { padding: 3px 7px; }

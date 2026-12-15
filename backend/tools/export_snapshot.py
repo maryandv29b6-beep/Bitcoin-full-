@@ -81,6 +81,9 @@ def main() -> None:
                                           get(a.server, "/api/footprint", inst=key, tf=tf, **{"from": frm, "to": now + TF_MS[tf]}))
         sizes[f"profile {key}"] = put(out, f"profile/{slug(key)}.json",
                                       get(a.server, "/api/profile", inst=key, **{"from": start, "to": now + 60_000}))
+        sizes[f"big {key}"] = put(out, f"big/{slug(key)}.json", get(a.server, "/api/big-orders", inst=key, **{"from": start}))
+        sizes[f"walls {key}"] = put(out, f"walls/{slug(key)}.json", get(a.server, "/api/walls", inst=key, **{"from": start}))
+        sizes[f"context {key}"] = put(out, f"context/{slug(key)}.json", get(a.server, "/api/context", inst=key))
     total = sum(sizes.values())
     big = sorted(sizes.items(), key=lambda kv: -kv[1])[:5]
     print(json.dumps({"files": len(sizes) + 3, "total_mb": round(total / 1e6, 2),

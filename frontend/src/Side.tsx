@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { EXCHANGE_LABEL, Instrument, MARKET_LABEL, fmtCompact, fmtNum, fmtPrice } from "./lib";
+import { BigOrder, EXCHANGE_LABEL, Instrument, MARKET_LABEL, Wall, fmtCompact, fmtNum, fmtPrice, hhmm } from "./lib";
 import { PANEL_INFO, PanelCfg, Settings, UNAVAILABLE } from "./state";
 
 interface Props {
@@ -9,11 +9,17 @@ interface Props {
   update: (patch: Partial<Settings>) => void;
   openInst: (key: string) => void;
   isPerp: boolean;
+  big: BigOrder[];
+  walls: Wall[];
+  activeWalls: Wall[];
+  tick?: string;
+  quote: string;
+  auto: { big: number; wall: number };
 }
 
 export function RightColumn(p: Props) {
   const [q, setQ] = useState("");
-  const [tab, setTab] = useState<"inst" | "ind">("inst");
+  const [tab, setTab] = useState<"inst" | "ev" | "ind">("inst");
   const groups = useMemo(() => {
     const m = new Map<string, Instrument[]>();
     for (const i of p.instruments) {
@@ -49,9 +55,12 @@ export function RightColumn(p: Props) {
     <aside className="right">
       <div className="seg">
         <button aria-pressed={tab === "inst"} onClick={() => setTab("inst")}>Инструменты</button>
+        <button aria-pressed={tab === "ev"} onClick={() => setTab("ev")}>События</button>
         <button aria-pressed={tab === "ind"} onClick={() => setTab("ind")}>Индикаторы</button>
       </div>
-      {tab === "inst" ? (
+      {tab === "ev" ? (
+        <Events big={p.big} walls={p.walls} activeWalls={p.activeWalls} settings={{ ...p.settings, bigMin: p.auto.big, wallMin: p.auto.wall }} tick={p.tick} quote={p.quote} />
+      ) : tab === "inst" ? (
         <div className="inst-list">
           <input id="inst-search" className="search" placeholder="Найти инструмент" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="inst-head"><span /><span>Символ</span><span>Цена</span><span>24 ч</span><span>Объём 24 ч</span></div>
@@ -61,13 +70,13 @@ export function RightColumn(p: Props) {
           <p className="hint">Инструменты задаются в <code>flowlens.config.json</code>: для каждого коллектор держит локальный стакан и копит историю.</p>
         </div>
       ) : (
-        <IndicatorManager settings={p.settings} update={p.update} isPerp={p.isPerp} />
+        <IndicatorManager settings={p.settings} update={p.update} isPerp={p.isPerp} auto={p.auto} />
       )}
     </aside>
   );
 }
 
-function IndicatorManager({ settings, update, isPerp }: { settings: Settings; update: (p: Partial<Settings>) => void; isPerp: boolean }) {
+function IndicatorManager({ settings, update, isPerp, auto }: { settings: Settings; update: (p: Partial<Settings>) => void; isPerp: boolean; auto: { big: number; wall: number } }) {
   const panels = settings.panels;
   const set = (i: number, patch: Partial<PanelCfg>) => update({ panels: panels.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   const move = (i: number, dir: number) => {
@@ -87,6 +96,20 @@ function IndicatorManager({ settings, update, isPerp }: { settings: Settings; up
         <span>Профиль объёма<small>реальные исполнения по цене, POC и Value Area 70 %</small></span></label>
       <label className="ind-row"><input type="checkbox" checked={settings.bookLayer !== "off"} onChange={(e) => update({ bookLayer: e.target.checked ? "bands" : "off" })} />
         <span>Слой стакана<small>полосы дисбаланса или карта глубины под ценой</small></span></label>
+      <label className="ind-row"><input type="checkbox" checked={settings.showBig} onChange={(e) => update({ showBig: e.target.checked })} />
+        <span>Крупные рыночные ордера<small>кружки по цене исполнения, размер ~ сумме</small></span></label>
+      {settings.showBig && <div className="ind-opts"><label>Показывать от, $ (0 — авто, сейчас {fmtCompact(auto.big)})<input id="big-min" type="number" min={0} step={50000} value={settings.bigMin}
+        onChange={(e) => update({ bigMin: Math.max(0, Number(e.target.value) || 0) })} /></label></div>}
+      <label className="ind-row"><input type="checkbox" checked={settings.showWalls} onChange={(e) => update({ showWalls: e.target.checked })} />
+        <span>Стенки стакана<small>линия от появления до конца; × — снята, точка — съедена</small></span></label>
+      {settings.showWalls && <div className="ind-opts">
+        <label>Размер от, $ (0 — авто, сейчас {fmtCompact(auto.wall)})<input id="wall-min" type="number" min={0} step={500000} value={settings.wallMin}
+          onChange={(e) => update({ wallMin: Math.max(0, Number(e.target.value) || 0) })} /></label>
+        <label>Стояли не меньше, с<input id="wall-dur" type="number" min={30} step={30} value={settings.wallMinDur}
+          onChange={(e) => update({ wallMinDur: Math.max(30, Number(e.target.value) || 30) })} /></label>
+      </div>}
+      <label className="ind-row"><input type="checkbox" checked={settings.showBookNow} onChange={(e) => update({ showBookNow: e.target.checked })} />
+        <span>Стакан сейчас<small>текущая глубина у шкалы цены</small></span></label>
       <div className="group">Панели (порядок, настройки, удаление)</div>
       {panels.map((pc, i) => {
         const info = PANEL_INFO[pc.kind];
@@ -147,6 +170,50 @@ function IndicatorManager({ settings, update, isPerp }: { settings: Settings; up
           <span>{u.name}<small>{u.desc} — нужна спецификация алгоритма</small></span>
         </div>
       ))}
+    </div>
+  );
+}
+
+function Events({ big, walls, activeWalls, settings, tick, quote }: { big: BigOrder[]; walls: Wall[]; activeWalls: Wall[]; settings: Settings; tick?: string; quote: string }) {
+  const now = Date.now();
+  const orders = big.filter((o) => o.notional >= settings.bigMin).slice(-60).reverse();
+  const active = activeWalls.filter((w) => w.max_notional >= settings.wallMin)
+    .sort((a, b) => b.max_notional - a.max_notional);
+  const ended = walls.filter((w) => w.max_notional >= settings.wallMin && w.t_end !== null &&
+    (w.t_end - w.t_start) / 1000 >= settings.wallMinDur).slice(-30).reverse();
+  const dur = (ms: number) => (ms >= 3600_000 ? `${Math.floor(ms / 3600_000)} ч ${Math.round((ms % 3600_000) / 60_000)} мин`
+    : ms >= 60_000 ? `${Math.round(ms / 60_000)} мин` : `${Math.round(ms / 1000)} с`);
+  const reason = (r: string | null) => ({ filled: "съедена", pulled: "снята", range: "ушла из диапазона", gap: "разрыв данных" }[r || ""] || "стоит");
+  return (
+    <div className="ev-list">
+      <div className="group">Стенки сейчас · от {fmtCompact(settings.wallMin)}</div>
+      {active.length ? active.map((w) => (
+        <div key={`${w.side}${w.price_lo}${w.t_start}`} className="ev-row">
+          <span className={w.side === "bid" ? "up" : "dn"}>{w.side === "bid" ? "бид" : "аск"}</span>
+          <span className="num">{fmtPrice(w.price_lo, tick)}</span>
+          <span className="num">{fmtCompact(w.last_notional ?? w.max_notional)}</span>
+          <span className="num muted">{dur(now - w.t_start)}</span>
+        </div>
+      )) : <div className="empty small">Сейчас стенок выше порога нет</div>}
+      <div className="group">Крупные рыночные ордера · от {fmtCompact(settings.bigMin)}</div>
+      {orders.length ? orders.map((o) => (
+        <div key={`${o.t}:${o.side}`} className="ev-row" title={`${o.fills} исполн., цены ${fmtPrice(o.p_min, tick)}–${fmtPrice(o.p_max, tick)}`}>
+          <span className="muted num">{hhmm(o.t)}</span>
+          <span className={o.side === "buy" ? "up" : "dn"}>{o.side === "buy" ? "покупка" : "продажа"}</span>
+          <span className="num">{fmtPrice(o.price, tick)}</span>
+          <span className="num"><b>{fmtCompact(o.notional)}</b> {quote}</span>
+        </div>
+      )) : <div className="empty small">Нет ордеров выше порога за период</div>}
+      <div className="group">Закончившиеся стенки</div>
+      {ended.length ? ended.map((w) => (
+        <div key={`${w.side}${w.price_lo}${w.t_start}`} className="ev-row">
+          <span className={w.side === "bid" ? "up" : "dn"}>{w.side === "bid" ? "бид" : "аск"}</span>
+          <span className="num">{fmtPrice(w.price_lo, tick)}</span>
+          <span className="num">{fmtCompact(w.max_notional)}</span>
+          <span className="muted">{reason(w.end_reason)}, {dur((w.t_end as number) - w.t_start)}</span>
+        </div>
+      )) : <div className="empty small">Пока нет</div>}
+      <p className="hint">Крупный ордер — сделки с одним временем биржи и одной стороной агрессора, сведённые в одну заявку (оценка). Стенка — ценовой бакет стакана с суммой не меньше max(порог, 2,5 × 90-й перцентиль).</p>
     </div>
   );
 }

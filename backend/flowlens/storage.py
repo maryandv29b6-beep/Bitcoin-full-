@@ -163,18 +163,31 @@ class Storage:
             f"INSERT INTO deriv_1m (instrument_id,{cols}) VALUES ({ph}) ON CONFLICT(instrument_id,t) DO UPDATE SET {upd}",
             [(iid, *[r.get(c) for c in DERIV_COLS]) for r in rows])
 
+    def insert_big_orders(self, iid: int, rows: Iterable[dict]) -> None:
+        self.db.executemany(
+            "INSERT OR REPLACE INTO big_orders (instrument_id,t,side,price,p_min,p_max,qty,notional,fills) VALUES (?,?,?,?,?,?,?,?,?)",
+            [(iid, r["t"], r["side"], r["price"], r["p_min"], r["p_max"], r["qty"], r["notional"], r["fills"]) for r in rows])
+
+    def insert_walls(self, iid: int, rows: Iterable[dict]) -> None:
+        self.db.executemany(
+            "INSERT OR REPLACE INTO walls (instrument_id,side,price_lo,price_hi,t_start,t_end,max_notional,avg_notional,end_reason)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
+            [(iid, r["side"], r["price_lo"], r["price_hi"], r["t_start"], r["t_end"], r["max_notional"], r["avg_notional"],
+              r["end_reason"]) for r in rows])
+
     def quality_event(self, iid: int, kind: str, t_start: int, t_end: Optional[int] = None, detail: str = "") -> None:
         self.db.execute("INSERT INTO quality_events (instrument_id,t_start,t_end,kind,detail) VALUES (?,?,?,?,?)",
                         (iid, t_start, t_end, kind, detail))
 
     def clear_instrument(self, iid: int) -> None:
-        for tbl in ("candles_1m", "depth_1m", "heatmap_1m", "footprint_1m", "deriv_1m", "quality_events"):
+        for tbl in ("candles_1m", "depth_1m", "heatmap_1m", "footprint_1m", "deriv_1m", "quality_events", "big_orders", "walls"):
             self.db.execute(f"DELETE FROM {tbl} WHERE instrument_id=?", (iid,))
 
     def purge(self, retention_days: float) -> None:
         cut = int(time.time() * 1000 - retention_days * 86400_000)
-        for tbl in ("candles_1m", "depth_1m", "heatmap_1m", "footprint_1m", "deriv_1m"):
+        for tbl in ("candles_1m", "depth_1m", "heatmap_1m", "footprint_1m", "deriv_1m", "big_orders"):
             self.db.execute(f"DELETE FROM {tbl} WHERE t < ?", (cut,))
+        self.db.execute("DELETE FROM walls WHERE t_end < ?", (cut,))
         self.db.execute("DELETE FROM quality_events WHERE t_start < ?", (cut,))
 
     # ---- settings / alerts -----------------------------------------------------
@@ -256,6 +269,19 @@ def q_deriv(db: sqlite3.Connection, iid: int, t0: int, t1: int) -> List[dict]:
         f"SELECT {','.join(DERIV_COLS)} FROM deriv_1m WHERE instrument_id=? AND t>=? AND t<? ORDER BY t", (iid, t0, t1))]
 
 
+def q_big_orders(db: sqlite3.Connection, iid: int, t0: int, t1: int, min_notional: float = 0.0) -> List[dict]:
+    return [dict(r) for r in db.execute(
+        "SELECT t,side,price,p_min,p_max,qty,notional,fills FROM big_orders WHERE instrument_id=? AND t>=? AND t<? AND notional>=? ORDER BY t",
+        (iid, t0, t1, min_notional))]
+
+
+def q_walls(db: sqlite3.Connection, iid: int, t0: int, t1: int, min_notional: float = 0.0) -> List[dict]:
+    return [dict(r) for r in db.execute(
+        "SELECT side,price_lo,price_hi,t_start,t_end,max_notional,avg_notional,end_reason FROM walls"
+        " WHERE instrument_id=? AND t_end>=? AND t_start<? AND max_notional>=? ORDER BY t_start",
+        (iid, t0, t1, min_notional))]
+
+
 def q_quality(db: sqlite3.Connection, iid: int, t0: int, t1: int) -> List[dict]:
     return [dict(r) for r in db.execute(
         "SELECT t_start,t_end,kind,detail FROM quality_events WHERE instrument_id=? AND t_start>=? AND t_start<? ORDER BY t_start",
@@ -274,6 +300,6 @@ def q_first(db: sqlite3.Connection, iid: int) -> Dict[str, Optional[int]]:
 
 def q_sizes(db: sqlite3.Connection) -> Dict[str, int]:
     out = {}
-    for tbl in ("candles_1m", "depth_1m", "heatmap_1m", "footprint_1m", "deriv_1m", "quality_events"):
+    for tbl in ("candles_1m", "depth_1m", "heatmap_1m", "footprint_1m", "deriv_1m", "quality_events", "big_orders", "walls"):
         out[tbl] = db.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
     return out

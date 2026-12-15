@@ -57,6 +57,29 @@ export interface LiveMsg {
   book: { mid: number; best_bid: number; best_ask: number; spread_bps: number;
     bands: Record<string, { bid: Num; ask: Num; bid_qty: Num; ask_qty: Num; cov_bid: number; cov_ask: number; imbalance: Num; delta: Num }> } | null;
   heat?: { t: number; origin: number; step: number; bid: number[]; ask: number[] };
+  big?: BigOrder[];
+  walls?: Wall[];
+  walls_threshold?: number | null;
+}
+
+/** A large market order: fills with the same exchange time and aggressor side. */
+export interface BigOrder { t: number; side: "buy" | "sell"; price: number; p_min: number; p_max: number; qty: number; notional: number; fills: number }
+
+/** A wall: a book bucket with large resting notional, from appearance to end. */
+export interface Wall {
+  side: "bid" | "ask"; price_lo: number; price_hi: number; t_start: number; t_end: number | null;
+  max_notional: number; avg_notional: number; last_notional?: number; end_reason: string | null;
+}
+
+export interface ContextPerp {
+  key: string; exchange: string; funding: Num; next_funding: Num; funding_interval_h: Num; mark: Num;
+  basis_pct: Num; basis_vs: string | null; oi: Num; oi_value: Num; oi_change_1h_pct: Num; oi_change_24h_pct: Num; demo: boolean;
+}
+
+export interface ContextData {
+  base: string; quote: string; time: number; perps: ContextPerp[];
+  spots: { key: string; exchange: string; price: Num }[];
+  liquidations: { "1h": { long: number; short: number }; "24h": { long: number; short: number }; sources: string[]; note: string };
 }
 
 export const TF_MS: Record<string, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 };
@@ -79,6 +102,9 @@ function snapshotFile(path: string, p: Record<string, string | number | undefine
     case "/api/footprint": return `data/fp/${inst}_${p.tf}.json`;
     case "/api/profile": return `data/profile/${inst}.json`;
     case "/api/screener": return "data/screener.json";
+    case "/api/big-orders": return `data/big/${inst}.json`;
+    case "/api/walls": return `data/walls/${inst}.json`;
+    case "/api/context": return `data/context/${inst}.json`;
     case "/api/health": return "data/health.json";
     case "/api/alerts": return "data/alerts.json";
     case "/api/alerts/log": return "data/alerts_log.json";
@@ -125,6 +151,10 @@ export const api = {
     getJSON<Footprint>("/api/footprint", { inst, tf, from, to, step }),
   profile: (inst: string, from: number, to: number, step?: number) => getJSON<Profile>("/api/profile", { inst, from, to, step }),
   screener: () => getJSON<{ rows: ScreenerRow[]; disclaimer: string }>("/api/screener"),
+  bigOrders: (inst: string, from: number) => getJSON<{ orders: BigOrder[]; min_stored: number | null }>("/api/big-orders", { inst, from }),
+  walls: (inst: string, from: number) =>
+    getJSON<{ walls: Wall[]; active: Wall[]; threshold_now: number | null; min_floor: number | null }>("/api/walls", { inst, from }),
+  context: (inst: string) => getJSON<ContextData>("/api/context", { inst }),
   health: () => getJSON<Record<string, unknown>>("/api/health"),
   getSetting: (key: string) => getJSON<{ value: unknown }>(`/api/settings/${key}`),
   putSetting: (key: string, value: unknown) => sendJSON("PUT", `/api/settings/${key}`, { value }),

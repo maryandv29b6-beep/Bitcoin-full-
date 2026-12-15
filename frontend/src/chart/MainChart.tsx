@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ChartData, Footprint, Heatmap, LiveMsg, Profile, decodeF32, fmtCompact, fmtPrice, fmtSigned } from "../lib";
+import { BigOrder, ChartData, Footprint, Heatmap, LiveMsg, Profile, Wall, decodeF32, fmtCompact, fmtPrice, fmtSigned } from "../lib";
 import { Settings } from "../state";
 import { AXIS_W, C, FONT, FONT_B, FONT_UI, HoverBus, TimeScale, drawCrosshairX, drawTimeGrid, drawYAxis, rgba, setupCanvas, visibleIdx } from "./engine";
 
@@ -22,6 +22,8 @@ interface Props {
   fp: Footprint | null;
   profile: Profile | null;
   live: LiveMsg | null;
+  big: BigOrder[];
+  walls: Wall[];
   settings: Settings;
   tick: string;
   onHover: (clientX: number, clientY: number, idx: number | null) => void;
@@ -187,6 +189,40 @@ export function MainChart(p: Props) {
       }
     }
 
+    // ---- walls: large resting orders drawn from appearance to end
+    if (P.settings.showWalls && P.walls.length) {
+      const nowT = Date.now();
+      const [ta, tb] = s.visible();
+      let wmax = 0;
+      for (const w of P.walls) if (w.max_notional >= P.settings.wallMin) wmax = Math.max(wmax, w.max_notional);
+      for (const w of P.walls) {
+        const te = w.t_end ?? nowT;
+        if (te < ta || w.t_start > tb || w.max_notional < P.settings.wallMin) continue;
+        if ((te - w.t_start) / 1000 < P.settings.wallMinDur) continue;
+        const py = Math.round(y((w.price_lo + w.price_hi) / 2)) + 0.5;
+        if (py < top || py > bot) continue;
+        const x0 = Math.max(0, s.x(w.t_start)), x1 = Math.min(plotW, s.x(te));
+        if (x1 <= x0) continue;
+        const k = Math.min(1, Math.sqrt(w.max_notional / (wmax || 1)));
+        const col = w.side === "bid" ? C.bid : C.ask;
+        g.strokeStyle = rgba(col, 0.35 + 0.55 * k);
+        g.lineWidth = 1 + 3 * k;
+        g.beginPath(); g.moveTo(x0, py); g.lineTo(x1, py); g.stroke();
+        g.lineWidth = 1;
+        if (w.t_end !== null && x1 < plotW) {
+          g.strokeStyle = rgba(col, 0.95);
+          if (w.end_reason === "pulled") {
+            g.beginPath(); g.moveTo(x1 - 3, py - 3); g.lineTo(x1 + 3, py + 3); g.moveTo(x1 + 3, py - 3); g.lineTo(x1 - 3, py + 3); g.stroke();
+          } else if (w.end_reason === "filled") {
+            g.fillStyle = col; g.beginPath(); g.arc(x1, py, 2.5, 0, Math.PI * 2); g.fill();
+          }
+        } else if (w.t_end === null) {
+          g.fillStyle = rgba(col, 0.95); g.font = FONT; g.textAlign = "right"; g.textBaseline = "bottom";
+          g.fillText(fmtCompact(w.last_notional ?? w.max_notional), x1 - 4, py - 2);
+        }
+      }
+    }
+
     // ---- volume profile (left)
     if (P.settings.profile && P.profile && P.profile.buckets.length) {
       const pr = P.profile;
@@ -276,6 +312,45 @@ export function MainChart(p: Props) {
         const yo = y(o), yc = y(c);
         g.fillRect(X - body / 2, Math.min(yo, yc), body, Math.max(1, Math.abs(yc - yo)));
         g.globalAlpha = 1;
+      }
+    }
+
+    // ---- large market orders: circles sized by notional at their volume-weighted price
+    if (P.settings.showBig && P.big.length) {
+      const [ta, tb] = s.visible();
+      let bmax = 0;
+      for (const b of P.big) if (b.t >= ta && b.t <= tb && b.notional >= P.settings.bigMin) bmax = Math.max(bmax, b.notional);
+      for (const b of P.big) {
+        if (b.t < ta || b.t > tb || b.notional < P.settings.bigMin) continue;
+        const X = s.x(b.t), Y = y(b.price);
+        if (Y < top || Y > bot) continue;
+        const r = 2.5 + 13 * Math.sqrt(b.notional / (bmax || b.notional));
+        const col = b.side === "buy" ? C.bid : C.ask;
+        g.fillStyle = rgba(col, 0.28); g.strokeStyle = rgba(col, 0.95);
+        g.beginPath(); g.arc(X, Y, r, 0, Math.PI * 2); g.fill(); g.stroke();
+      }
+    }
+
+    // ---- current book at the price scale (live only)
+    const lh = P.live?.heat;
+    if (P.settings.showBookNow && lh && lh.bid.length) {
+      const st = lh.step;
+      const notional = (i: number, q: number) => q * (lh.origin + i + 0.5) * st;
+      let mx = 0;
+      for (let i = 0; i < lh.bid.length; i++) mx = Math.max(mx, notional(i, lh.bid[i]), notional(i, lh.ask[i]));
+      const W = Math.max(40, Math.min(110, s.rightPad * s.barW - 12));
+      for (let i = 0; i < lh.bid.length && mx > 0; i++) {
+        const plo = (lh.origin + i) * st;
+        const ya = y(plo + st), yb = y(plo);
+        if (yb < top || ya > bot) continue;
+        const h = Math.max(1, yb - ya - (yb - ya > 3 ? 0.5 : 0));
+        const nb = notional(i, lh.bid[i]), na = notional(i, lh.ask[i]);
+        if (nb > 0) { const w = (nb / mx) * W; g.fillStyle = rgba(C.bid, 0.55); g.fillRect(plotW - w, ya, w, h); }
+        if (na > 0) { const w = (na / mx) * W; g.fillStyle = rgba(C.ask, 0.55); g.fillRect(plotW - w, ya, w, h); }
+      }
+      if (mx > 0) {
+        g.fillStyle = C.muted; g.font = FONT_UI; g.textAlign = "right"; g.textBaseline = "bottom";
+        g.fillText(`стакан сейчас · макс ${fmtCompact(mx)} на ${st}`, plotW - 4, bot - 2);
       }
     }
 

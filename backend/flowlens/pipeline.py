@@ -16,6 +16,7 @@ import math
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from .book import ALL_BANDS, CORE_BANDS, BookSample, LocalBook
+from .events import BigOrderTracker, WallTracker
 from .models import BUY, SELL, Instrument, Liquidation, Trade
 from .numeric import NOTIONAL_SCALE, SCALE
 
@@ -299,7 +300,8 @@ class Pipeline:
     def __init__(self, inst: Instrument, book: LocalBook, *, fp_step: int, heat_step: int,
                  heat_pct: float = 3.0, bands: Sequence[float] = ALL_BANDS,
                  min_full: float = 0.9, heat_min_cov: float = 0.5,
-                 sample_ms: int = 1000, keep_minutes: int = 240) -> None:
+                 sample_ms: int = 1000, keep_minutes: int = 240,
+                 big_min_usd: float = 250_000.0, wall_min_usd: float = 1_000_000.0) -> None:
         self.inst = inst
         self.book = book
         self.fp_step = fp_step
@@ -322,6 +324,8 @@ class Pipeline:
         self.last_sample: Optional[BookSample] = None
         self.last_trade: Optional[Trade] = None
         self.trades_total = 0
+        self.big = BigOrderTracker(big_min_usd)
+        self.walls = WallTracker(heat_step, wall_min_usd)
 
     # ---- trades ------------------------------------------------------------
     def trade_stream_started(self, t_exch: int) -> None:
@@ -350,7 +354,10 @@ class Pipeline:
         self.dirty_candles.add(m)
         self.trades_total += 1
         if not backfill:
+            # backfilled trades arrive interleaved with live ones, so they are not grouped
             self.last_trade = tr
+            self.big.add(tr)
+            self.walls.on_trade(tr.price)
         return gap
 
     def gap_filled(self, lo: int, hi: int, minutes: Sequence[int]) -> None:
@@ -381,6 +388,8 @@ class Pipeline:
         if s is not None:
             lag = (now - self.book.last_exch_ts) if self.book.last_exch_ts else None
             acc.add(s, lag, period_ms or self.sample_ms)
+        self.big.flush(now)
+        self.walls.on_sample(now, s)
         return s
 
     def _close_depth_before(self, m: int) -> None:
@@ -450,6 +459,12 @@ class Pipeline:
     def take_closed_depth(self) -> List[Tuple[dict, Optional[dict]]]:
         out, self.closed_depth = self.closed_depth, []
         return out
+
+    def take_big_orders(self) -> List[dict]:
+        return self.big.take()
+
+    def take_walls(self) -> List[dict]:
+        return self.walls.take()
 
     def take_dirty_deriv(self) -> List[dict]:
         rows = [self.deriv[m].row() for m in sorted(self.dirty_deriv) if m in self.deriv]

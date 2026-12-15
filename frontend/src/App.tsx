@@ -5,7 +5,7 @@ import { PanelCanvas, PanelModel, buildPanel, legendValues } from "./chart/Panel
 import { HoverBus, TimeScale } from "./chart/engine";
 import { Alerts, Screener, SettingsDrawer } from "./Pages";
 import { RightColumn } from "./Side";
-import { BASES, ChartData, EXCHANGE_LABEL, Footprint, Instrument, Live, LiveMsg, MARKET_LABEL, Profile, RANGES, SNAPSHOT, TF_MS,
+import { BASES, BigOrder, ChartData, ContextData, EXCHANGE_LABEL, Footprint, Instrument, Live, LiveMsg, MARKET_LABEL, Profile, RANGES, SNAPSHOT, TF_MS, Wall,
   ago, api, dateTime, fmtCompact, fmtNum, fmtPrice, fmtSigned } from "./lib";
 import { PANEL_INFO, Settings, TABS, loadLocal, loadRemote, merge, save } from "./state";
 
@@ -39,6 +39,12 @@ export default function App() {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [snap, setSnap] = useState<{ created: number; params: Record<string, unknown>; note: string } | null>(null);
+  const [big, setBig] = useState<BigOrder[]>([]);
+  const [walls, setWalls] = useState<Wall[]>([]);
+  const [activeWalls, setActiveWalls] = useState<Wall[]>([]);
+  const [ctx, setCtx] = useState<ContextData | null>(null);
+  const bigRef = useRef<BigOrder[]>([]);
+  bigRef.current = big;
   const [now, setNow] = useState(Date.now());
   const scale = useMemo(() => new TimeScale(), []);
   const hover = useMemo(() => new HoverBus(), []);
@@ -118,8 +124,39 @@ export default function App() {
   }, [inst?.key, inst?.ready, tf, settings.range, settings.customDays, paramsKey]);
 
   useEffect(() => { scale.setTf(TF_MS[tf]); setYManual(null); }, [tf, inst?.key]);
-  useEffect(() => { dataRef.current = null; setData(null); setFp(null); setProfile(null); setHeat(null); load(); }, [load]);
+  useEffect(() => {
+    dataRef.current = null; setData(null); setFp(null); setProfile(null); setHeat(null);
+    if (tipRef.current) tipRef.current.hidden = true;
+    load();
+  }, [load]);
   useEffect(() => { if (inst) liveConn.subscribe(inst.key, tf); }, [inst?.key, tf]);
+
+  const loadEvents = useCallback(async () => {
+    if (!inst || !inst.ready) return;
+    const from = Date.now() - rangeMs(settings);
+    try {
+      const [b, w] = await Promise.all([api.bigOrders(inst.key, from), api.walls(inst.key, from)]);
+      setBig(b.orders); setWalls(w.walls); setActiveWalls(w.active);
+    } catch { /* optional layers: the chart works without them */ }
+  }, [inst?.key, inst?.ready, settings.range, settings.customDays]);
+  useEffect(() => { setBig([]); setWalls([]); setActiveWalls([]); loadEvents(); }, [loadEvents]);
+  useEffect(() => {
+    if (!inst || !inst.ready) return;
+    let stop = false;
+    const get = () => api.context(inst.key).then((c) => { if (!stop) setCtx(c); }).catch(() => undefined);
+    setCtx(null);
+    get();
+    const id = SNAPSHOT ? 0 : window.setInterval(get, 30_000);
+    return () => { stop = true; window.clearInterval(id); };
+  }, [inst?.key, inst?.ready]);
+  useEffect(() => { scale.rightPad = settings.showBookNow ? 12 : 5; scale.emit(); }, [settings.showBookNow]);
+  // display thresholds: 0 means automatic (largest 20 % of the loaded orders, walls above the median size)
+  const viewSettings = useMemo(() => {
+    const q = (vals: number[], k: number) => { const v = [...vals].sort((a, b) => a - b); return v.length ? v[Math.floor(v.length * k)] : 0; };
+    return { ...settings,
+      bigMin: settings.bigMin > 0 ? settings.bigMin : q(big.map((o) => o.notional), 0.8),
+      wallMin: settings.wallMin > 0 ? settings.wallMin : q([...walls, ...activeWalls].map((w) => w.max_notional), 0.5) };
+  }, [settings, big, walls, activeWalls]);
 
   const loadHeat = useCallback(async () => {
     if (!inst || settings.bookLayer !== "heatmap") return;
@@ -156,7 +193,7 @@ export default function App() {
     if (m.type === "statuses") { setStatuses(m.items); return; }
     if (m.type === "bar_closed") {
       window.clearTimeout(reloadTimer.current);
-      reloadTimer.current = window.setTimeout(() => { load(true); loadHeat(); loadVisible(); }, 400);
+      reloadTimer.current = window.setTimeout(() => { load(true); loadHeat(); loadVisible(); loadEvents(); }, 400);
       return;
     }
     if (m.type !== "live") return;
@@ -164,6 +201,12 @@ export default function App() {
     const d = dataRef.current;
     if (!d || msg.inst !== d.inst || msg.tf !== d.tf) return;
     setLive(msg);
+    if (msg.walls) setActiveWalls(msg.walls);
+    if (msg.big && msg.big.length) {
+      const seen = new Set(bigRef.current.map((o) => `${o.t}:${o.side}`));
+      const add = msg.big.filter((o) => !seen.has(`${o.t}:${o.side}`));
+      if (add.length) setBig((prev) => [...prev, ...add]);
+    }
     const c = msg.candle;
     if (c) {
       const n = d.t.length;
@@ -187,7 +230,7 @@ export default function App() {
         setVersion((v) => v + 1);
       }
     }
-  }); return () => { off(); }; }, [load, loadHeat, loadVisible]);
+  }); return () => { off(); }; }, [load, loadHeat, loadVisible, loadEvents]);
 
   useEffect(() => { if (!drawer) return; const id = window.setInterval(() => api.health().then(setHealth).catch(() => undefined), 3000); api.health().then(setHealth).catch(() => undefined); return () => window.clearInterval(id); }, [drawer]);
 
@@ -208,7 +251,7 @@ export default function App() {
     const d = dataRef.current;
     if (!el) return;
     if (idx === null || !d || (d.candles.c[idx] === null && !d.depth.samples[idx])) { el.hidden = true; return; }
-    el.innerHTML = tooltipHtml(d, idx, inst);
+    el.innerHTML = tooltipHtml(d, idx, inst, bigRef.current);
     el.hidden = false;
     const w = el.offsetWidth, h = el.offsetHeight;
     let x = cx + 16, y = cy + 16;
@@ -332,6 +375,7 @@ export default function App() {
       )}
 
       {err && <div className="banner warn">{err}</div>}
+      {view === "chart" && ctx && <ContextBar ctx={ctx} />}
       {instruments.length > 0 && !instruments.some((i) => i.ready) && (
         <div className="banner warn">
           Коллектор пока не может получить данные бирж и повторяет попытки. Проверьте доступ к интернету и к Binance/Bybit
@@ -362,7 +406,8 @@ export default function App() {
                   {!scale.follow && <span className="muted small">история · автопрокрутка выкл.</span>}
                 </div>
                 <MainChart scale={scale} hover={hover} data={data} version={version} heat={heat} fp={fp} profile={profile} live={live}
-                  settings={settings} tick={inst?.tickSize || "0.01"} onHover={onHover} yManual={yManual} setYManual={setYManual} />
+                  big={big} walls={activeWalls.length ? [...walls, ...activeWalls] : walls}
+                  settings={viewSettings} tick={inst?.tickSize || "0.01"} onHover={onHover} yManual={yManual} setYManual={setYManual} />
                 <Minimap scale={scale} times={data?.t || []} closes={data?.candles.c || []} version={version} />
               </div>
               <div className="splitter" onPointerDown={startSplit} role="separator" aria-label="Изменить высоту панелей" />
@@ -415,7 +460,9 @@ export default function App() {
         {(settings.rightOpen || mobileRight) && (
           <div className={"right-wrap" + (mobileRight ? " mobile-open" : "")}>
             {mobileRight && <button className="drawer-close mobile-only" onClick={() => setMobileRight(false)} aria-label="Закрыть">×</button>}
-            <RightColumn instruments={instruments} statuses={statuses} settings={settings} update={update} openInst={openInst} isPerp={isPerp} />
+            <RightColumn instruments={instruments} statuses={statuses} settings={settings} update={update} openInst={openInst} isPerp={isPerp}
+              big={big} walls={walls} activeWalls={activeWalls} tick={inst?.tickSize} quote={inst?.quote || ""}
+              auto={{ big: viewSettings.bigMin, wall: viewSettings.wallMin }} />
           </div>
         )}
       </div>
@@ -455,7 +502,32 @@ function Availability({ d }: { d: ChartData }) {
   return null;
 }
 
-function tooltipHtml(d: ChartData, i: number, inst: Instrument | null): string {
+function ContextBar({ ctx }: { ctx: ContextData }) {
+  const pct = (v: number | null | undefined, d = 2) => (v === null || v === undefined ? "—" : `${v >= 0 ? "+" : "−"}${fmtNum(Math.abs(v), d)}%`);
+  const ex = (e: string) => ({ binance: "Bin", bybit: "Byb", demo: "Demo" }[e] || e);
+  const liq = ctx.liquidations;
+  const oi = ctx.perps.find((p) => p.oi !== null);
+  return (
+    <div className="ctxbar" aria-label="Контекст рынка">
+      <span className="k">{ctx.base}</span>
+      {ctx.perps.length > 0 ? (
+        <>
+          <span><span className="k">Funding</span>{ctx.perps.map((p) => (
+            <span key={p.key} className={(p.funding ?? 0) >= 0 ? "up" : "dn"} title={p.funding_interval_h ? `за ${p.funding_interval_h} ч` : "за период"}>
+              {" "}{ex(p.exchange)} {p.funding === null ? "—" : pct(p.funding * 100, 4)}</span>))}</span>
+          <span title="(mark фьючерса − цена спота) / спот"><span className="k">Basis</span>{ctx.perps.map((p) => (
+            <span key={p.key}> {ex(p.exchange)} {pct(p.basis_pct, 3)}</span>))}</span>
+          {oi && <span><span className="k">OI</span> {fmtCompact(oi.oi)} {ctx.base} <span className={(oi.oi_change_1h_pct ?? 0) >= 0 ? "up" : "dn"}>1h {pct(oi.oi_change_1h_pct)}</span>{" "}
+            <span className={(oi.oi_change_24h_pct ?? 0) >= 0 ? "up" : "dn"}>24h {pct(oi.oi_change_24h_pct)}</span></span>}
+          <span title={liq.note}><span className="k">Ликвидации</span> 1ч <span className="dn">L {fmtCompact(liq["1h"].long)}</span> / <span className="up">S {fmtCompact(liq["1h"].short)}</span>
+            {" · "}24ч <span className="dn">L {fmtCompact(liq["24h"].long)}</span> / <span className="up">S {fmtCompact(liq["24h"].short)}</span> {ctx.quote}</span>
+        </>
+      ) : <span className="muted">Нет собираемых фьючерсов на {ctx.base}: funding, basis, OI и ликвидации появятся, если добавить их в конфигурацию.</span>}
+    </div>
+  );
+}
+
+function tooltipHtml(d: ChartData, i: number, inst: Instrument | null, big: BigOrder[] = []): string {
   const c = d.candles, I = d.indicators, dep = d.depth;
   const tick = inst?.tickSize;
   const q = I.units.trades === "quote" ? d.units.quote : d.units.base;
@@ -475,6 +547,13 @@ function tooltipHtml(d: ChartData, i: number, inst: Instrument | null): string {
   const dz = I.belts.items.map((b) => `${(b.lo * 100).toFixed(2)}–${(b.hi * 100).toFixed(2)}%: bid ${zTxt(b.bid.z[i], b.bid.status[i])} / ask ${zTxt(b.ask.z[i], b.ask.status[i])}`);
   rows.push(`z (база ${I.belts.base}): ${dz.join(" · ")}`);
   rows.push(`Качество стакана: время ${pctOrDash(dep.time_cov[i])}, спред ${fmtNum(dep.spread_bps[i], 2)} bps, задержка ${dep.lag_ms[i] === null ? "—" : Math.round(dep.lag_ms[i] as number) + " мс"}${dep.epoch_start[i] ? " · ресинхронизация" : ""}`);
+  const tf = d.t.length > 1 ? d.t[1] - d.t[0] : 60_000;
+  const inCandle = big.filter((o) => o.t >= d.t[i] && o.t < d.t[i] + tf);
+  if (inCandle.length) {
+    const b = inCandle.filter((o) => o.side === "buy").reduce((a, o) => a + o.notional, 0);
+    const s2 = inCandle.filter((o) => o.side === "sell").reduce((a, o) => a + o.notional, 0);
+    rows.push(`Крупные рыночные ордера: ${inCandle.length} · покупки ${fmtCompact(b)} · продажи ${fmtCompact(s2)} ${d.units.quote}`);
+  }
   if (I.deriv) rows.push(`OI ${fmtCompact(I.deriv.oi[i])} · funding ${I.deriv.funding[i] === null ? "—" : fmtNum((I.deriv.funding[i] as number) * 100, 4) + "%"} · ликв. long ${fmtCompact(I.deriv.liq_long[i])} / short ${fmtCompact(I.deriv.liq_short[i])}`);
   return rows.map((r) => `<div>${r}</div>`).join("");
 }

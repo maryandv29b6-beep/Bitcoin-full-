@@ -45,6 +45,12 @@ export interface Settings {
   chartMode: "candles" | "line" | "footprint";
   profile: boolean;
   bookLayer: "bands" | "heatmap" | "off";
+  showBig: boolean;        // large market orders as circles
+  bigMin: number;          // display threshold, quote units (0 = auto: the largest 20 % of loaded orders)
+  showWalls: boolean;      // walls with lifetime
+  wallMin: number;         // display threshold, quote units (0 = auto: walls above the median size)
+  wallMinDur: number;      // seconds a wall must have stood to be shown
+  showBookNow: boolean;    // current book profile at the price scale
   fpMetric: "volume" | "delta" | "buysell" | "trades" | "tdelta";
   fpStep: number | null;
   heatAgg: "mean" | "max";
@@ -74,6 +80,12 @@ export const DEFAULT_SETTINGS: Settings = {
   chartMode: "candles",
   profile: true,
   bookLayer: "bands",
+  showBig: true,
+  bigMin: 0,
+  showWalls: true,
+  wallMin: 0,
+  wallMinDur: 120,
+  showBookNow: true,
   fpMetric: "delta",
   fpStep: null,
   heatAgg: "mean",

@@ -26,7 +26,8 @@ from .pipeline import MIN_MS, minute_of
 from .screener import Screener, sample_metrics
 from .series import (BASE_MS, DEFAULT_PARAMS, TF_MS, aggregate_candles, aggregate_deriv, aggregate_depth,
                      clean, compute_indicators, grid)
-from .storage import (q_candles, q_deriv, q_depth, q_first, q_footprint, q_heat, q_quality, q_sizes)
+from .storage import (q_big_orders, q_candles, q_deriv, q_depth, q_first, q_footprint, q_heat, q_quality, q_sizes,
+                      q_walls)
 
 log = logging.getLogger("flowlens.api")
 
@@ -346,6 +347,109 @@ class Api:
                       "va_share": va["share"] if va else None,
                       "algorithm": "POC = max bucket (tie: lower price); VA: expand from POC adding the larger neighbour, tie adds both"})
 
+    async def big_orders(self, request: web.Request) -> web.Response:
+        rt = self._rt(request)
+        now = int(time.time() * 1000)
+        t1 = int(request.query.get("to") or now + 1)
+        t0 = int(request.query.get("from") or t1 - 86400_000)
+        mn = float(request.query.get("min") or 0)
+        rows = await self.storage.run(q_big_orders, rt.iid, t0, t1, mn)
+        seen = {(r["t"], r["side"]) for r in rows}
+        if rt.pipeline is not None:
+            for r in list(rt.pipeline.big.recent):
+                if t0 <= r["t"] < t1 and r["notional"] >= mn and (r["t"], r["side"]) not in seen:
+                    rows.append({k: r[k] for k in ("t", "side", "price", "p_min", "p_max", "qty", "notional", "fills")})
+            rows.sort(key=lambda r: r["t"])
+        thr = rt.pipeline.big.min_notional if rt.pipeline else None
+        return jresp({"inst": rt.inst.key, "from": t0, "to": t1, "min_stored": thr,
+                      "units": {"price": rt.inst.quote, "qty": rt.inst.base, "notional": rt.inst.quote},
+                      "definition": "fills with the same exchange trade time and aggressor side grouped into one taker order",
+                      "orders": rows})
+
+    async def walls(self, request: web.Request) -> web.Response:
+        rt = self._rt(request)
+        now = int(time.time() * 1000)
+        t1 = int(request.query.get("to") or now + 1)
+        t0 = int(request.query.get("from") or t1 - 86400_000)
+        mn = float(request.query.get("min") or 0)
+        rows = await self.storage.run(q_walls, rt.iid, t0, t1, mn)
+        seen = {(r["side"], r["price_lo"], r["t_start"]) for r in rows}
+        active = []
+        if rt.pipeline is not None:
+            for r in list(rt.pipeline.walls.recent):
+                k = (r["side"], r["price_lo"], r["t_start"])
+                if r["t_end"] >= t0 and r["t_start"] < t1 and r["max_notional"] >= mn and k not in seen:
+                    rows.append(r)
+                    seen.add(k)
+            active = [w for w in rt.pipeline.walls.active_walls(now) if w["max_notional"] >= mn]
+        rows.sort(key=lambda r: r["t_start"])
+        thr = rt.pipeline.walls.threshold if rt.pipeline else None
+        return jresp({"inst": rt.inst.key, "from": t0, "to": t1, "threshold_now": thr,
+                      "min_floor": rt.pipeline.walls.min_notional if rt.pipeline else None,
+                      "units": {"price": rt.inst.quote, "notional": rt.inst.quote},
+                      "definition": "heatmap bucket with resting notional >= max(floor, 5 x median bucket); ends below 60 %",
+                      "walls": rows, "active": active})
+
+    async def context(self, request: web.Request) -> web.Response:
+        """Market context for the base asset of an instrument, from the collected instruments."""
+        rt = self._rt(request)
+        base = rt.inst.base
+        same = [r for r in self.c.runtimes.values() if r.inst.base == base and r.iid >= 0 and r.pipeline is not None]
+        now = int(time.time() * 1000)
+        spot_px: Dict[str, float] = {}
+        for r in same:
+            if r.inst.market == "spot" and r.pipeline.last_trade is not None:
+                spot_px[r.inst.exchange] = r.pipeline.last_trade.price / SCALE
+        any_spot = next(iter(spot_px.values()), None)
+        perps = []
+        liq = {"1h": [0.0, 0.0], "24h": [0.0, 0.0]}
+        liq_sources = []
+        for r in same:
+            if r.inst.market != "perp":
+                continue
+            ds = r.deriv_state
+            rows = await self.storage.run(q_deriv, r.iid, now - 25 * 3600_000, now + 60_000)
+            if r.pipeline is not None:
+                live = {d["t"]: d for d in (r.pipeline.deriv[m].row() for m in r.pipeline.deriv)}
+                rows = [x for x in rows if x["t"] not in live] + list(live.values())
+                rows.sort(key=lambda x: x["t"])
+            oi_now = ds.open_interest
+
+            def oi_at(t: int):
+                best = None
+                for x in rows:
+                    if x["oi"] is not None and x["t"] <= t:
+                        best = x["oi"]
+                return best
+
+            oi_1h, oi_24h = oi_at(now - 3600_000), oi_at(now - 86400_000)
+            for x in rows:
+                for key, span in (("1h", 3600_000), ("24h", 86400_000)):
+                    if x["t"] >= now - span:
+                        liq[key][0] += x.get("liq_long_v") or 0.0
+                        liq[key][1] += x.get("liq_short_v") or 0.0
+            liq_sources.append(r.inst.key)
+            spot = spot_px.get(r.inst.exchange, any_spot)
+            mark = ds.mark_price or (r.pipeline.last_trade.price / SCALE if r.pipeline.last_trade else None)
+            perps.append({"key": r.inst.key, "exchange": r.inst.exchange, "funding": ds.funding_rate,
+                          "next_funding": ds.next_funding_time, "funding_interval_h": ds.funding_interval_h,
+                          "mark": mark, "basis_pct": (mark - spot) / spot * 100 if (mark and spot) else None,
+                          "basis_vs": next((k for k, v in spot_px.items() if v == spot), None) if spot else None,
+                          "oi": oi_now, "oi_value": ds.open_interest_value,
+                          "oi_change_1h_pct": (oi_now / oi_1h - 1) * 100 if (oi_now and oi_1h) else None,
+                          "oi_change_24h_pct": (oi_now / oi_24h - 1) * 100 if (oi_now and oi_24h) else None,
+                          "demo": r.inst.is_demo})
+        spots = [{"key": r.inst.key, "exchange": r.inst.exchange, "price": spot_px.get(r.inst.exchange)}
+                 for r in same if r.inst.market == "spot"]
+        return jresp({"inst": rt.inst.key, "base": base, "quote": rt.inst.quote, "time": now, "perps": perps,
+                      "spots": spots,
+                      "liquidations": {"1h": {"long": liq["1h"][0], "short": liq["1h"][1]},
+                                       "24h": {"long": liq["24h"][0], "short": liq["24h"][1]},
+                                       "sources": liq_sources,
+                                       "note": "только собираемые фьючерсы; Binance отдаёт не все ликвидации"},
+                      "units": {"funding": "fraction per funding period", "basis": "% of spot", "oi": base,
+                                "liquidations": rt.inst.quote}})
+
     async def screener_route(self, request: web.Request) -> web.Response:
         return jresp({"rows": await self.screener.rows(), "time": int(time.time() * 1000),
                       "units": "quote currency of each instrument; spread in bps; dynamics in percentage points",
@@ -555,6 +659,11 @@ class Api:
                                                                       "book_epoch", "generating", "trade_holes", "sync")},
                                        "candle": self._live_candle(rt, sub["tf"]),
                                        "book": sample_metrics(rt.pipeline.last_sample)}
+                if n % int(max(1, 1 / period)) == 0:
+                    p = rt.pipeline
+                    msg["big"] = [dict(r) for r in list(p.big.recent)[-30:]]
+                    msg["walls"] = p.walls.active_walls(now)
+                    msg["walls_threshold"] = p.walls.threshold
                 if n % int(max(1, 1 / period)) == 0 and rt.pipeline.last_sample is not None:
                     s = rt.pipeline.last_sample
                     if s.heat_bid or s.heat_ask:
@@ -584,6 +693,9 @@ class Api:
         r.add_get("/api/heatmap", self.heatmap)
         r.add_get("/api/footprint", self.footprint)
         r.add_get("/api/profile", self.profile)
+        r.add_get("/api/big-orders", self.big_orders)
+        r.add_get("/api/walls", self.walls)
+        r.add_get("/api/context", self.context)
         r.add_get("/api/screener", self.screener_route)
         r.add_get("/api/health", self.health)
         r.add_get("/api/settings/{key}", self.get_setting)

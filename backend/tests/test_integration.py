@@ -43,7 +43,8 @@ async def scenario(tmp_path):
                  binance_spot_rest=f"http://127.0.0.1:{mport}", binance_spot_ws=f"ws://127.0.0.1:{mport}",
                  binance_perp_rest=f"http://127.0.0.1:{mport}", binance_perp_ws_public=f"ws://127.0.0.1:{mport}/public",
                  binance_perp_ws_market=f"ws://127.0.0.1:{mport}/market",
-                 kline_backfill_days=0.05, stale_after_s=5, reconnect_after_s=10, flush_ms=500)
+                 kline_backfill_days=0.05, stale_after_s=5, reconnect_after_s=10, flush_ms=500,
+                 big_order_usd=20_000)
     storage = Storage(cfg.db_path)
     col = Collector(cfg, storage)
     await col.start()
@@ -93,6 +94,9 @@ async def scenario(tmp_path):
                 res["fp"] = await r.json()
             async with s.get(f"{base}/api/screener") as r:
                 res["screener"] = await r.json()
+            for name in ("big-orders", "walls", "context"):
+                async with s.get(f"{base}/api/{name}", params={"inst": "binance:spot:BTCUSDT"}) as r:
+                    res[name] = (r.status, await r.json())
             async with s.get(f"{base}/api/health") as r:
                 res["health"] = await r.json()
             async with s.ws_connect(f"{base}/api/stream") as ws:
@@ -162,4 +166,15 @@ def test_end_to_end_with_faults(tmp_path):
     assert rows["binance:perp:BTCUSDT"]["funding"] == 0.0001
     assert any(m.get("type") == "live" and m.get("candle") for m in res["ws"])
     assert res["switched"] == {"binance:perp:BTCUSDT"}
+    st, big = res["big-orders"]
+    assert st == 200 and big["min_stored"] == 20_000 and big["orders"]
+    o = big["orders"][-1]
+    assert o["side"] in ("buy", "sell") and o["notional"] >= 20_000 and o["p_min"] <= o["price"] <= o["p_max"]
+    st, walls = res["walls"]
+    assert st == 200 and isinstance(walls["walls"], list) and isinstance(walls["active"], list)
+    st, ctx = res["context"]
+    assert st == 200 and ctx["base"] == "BTC"
+    perp = ctx["perps"][0]
+    assert perp["key"] == "binance:perp:BTCUSDT" and perp["funding"] == 0.0001 and perp["basis_pct"] is not None
+    assert perp["oi"] == 81234.5
     assert res["perp_deriv"].open_interest == 81234.5

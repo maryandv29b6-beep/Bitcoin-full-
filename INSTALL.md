@@ -15,7 +15,7 @@ FlowLens/
   config/flowlens.config.example.json   образец настроек
   backend/              сервер на Python: сбор данных, хранение, API
     flowlens/static/    уже собранный веб-интерфейс (Node.js не нужен)
-    tests/              34 автотеста
+    tests/              38 автотестов
     tools/              нагрузочный тест, выгрузка статичного снимка
   frontend/             исходники интерфейса (React + TypeScript)
   docs/                 формулы, архитектура, результаты нагрузки, скриншоты
@@ -191,7 +191,7 @@ Desktop с `docker compose up -d`.
 ```bash
 cd backend
 pip install -r requirements-dev.txt
-python -m pytest -q                  # 34 теста, ~20 с
+python -m pytest -q                  # 38 тестов, ~20 с
 python tools/loadtest.py --symbols 10 --seconds 120
 
 cd ../frontend                       # только если правите интерфейс; Node.js 18+
