@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # FlowLens: create a virtualenv, install dependencies and start the server.
-#   ./run.sh          live public data from Binance/Bybit
+#   ./run.sh          live public data from Binance/Bybit/OKX
 #   ./run.sh --demo   synthetic DEMO data
 set -e
 cd "$(dirname "$0")/backend"

@@ -6,7 +6,10 @@ Fault injection: POST /admin/fault {"kind": ..., "n": N, "symbol": "BTCUSDT"}
   drop_depth   skip the next N depth events (creates a sequence gap)
   drop_trades  skip the next N aggTrades on the stream (REST still has them)
   dup_trades   send the next N aggTrades twice
-  disconnect   close all WebSocket connections
+  disconnect   close all WebSocket connections (Binance, Bybit and OKX routes)
+  okx_seq_gap  withhold the next N OKX book updates (prevSeqId mismatch)
+
+OKX v5 public routes are emulated by mockokx.OkxMock.
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ from typing import Any, Deque, Dict, List, Optional
 from aiohttp import web
 
 from .mockext import ExtMock
+from .mockokx import OkxMock
 from .simulator import MarketSim
 
 PRICES = {"BTCUSDT": 77000.0, "ETHUSDT": 2300.0, "SOLUSDT": 180.0, "BNBUSDT": 650.0, "XRPUSDT": 2.4,
@@ -49,6 +53,7 @@ class MockExchange:
         self.sent = 0
         self.task: Optional[asyncio.Task] = None
         self.ext = ExtMock(self)
+        self.okx = OkxMock(self)
 
     # ---- simulation loop -----------------------------------------------------
     async def loop(self) -> None:
@@ -78,6 +83,8 @@ class MockExchange:
                         await self._broadcast(f"{lo}@aggTrade", d)
                 if self.bybit_clients:
                     await self._bybit_push(s, sim, trades, now)
+                if self.okx.clients:
+                    await self.okx.push(s, sim, trades, now)
                 if self.rng.random() < self.liq_rate:
                     # synthetic liquidation: Binance all-market and per-symbol streams, Bybit topic
                     sell = self.rng.random() < 0.55
@@ -91,6 +98,7 @@ class MockExchange:
                     if self.bybit_clients:
                         self.pending_liq.append({"updateTime": now, "symbol": s, "side": "Buy" if sell else "Sell",
                                                  "size": str(q), "price": px})
+                    self.okx.add_liquidation(s, sell, str(q), px, now)
                 if now % 1000 < 100:
                     await self._broadcast(f"{lo}@markPrice@1s", {"e": "markPriceUpdate", "E": now, "s": s,
                                                                  "p": f"{sim.mid:.2f}", "r": "0.00010000",
@@ -180,6 +188,9 @@ class MockExchange:
         if kind == "disconnect":
             for ws, _, _ in list(self.clients):
                 await ws.close()
+            for c in list(self.bybit_clients):
+                await c["ws"].close()
+            await self.okx.close_all()
             return web.json_response({"ok": True})
         for s in ([body["symbol"]] if body.get("symbol") else list(self.sims)):
             self.faults[s][kind] = self.faults[s].get(kind, 0) + n
@@ -342,6 +353,7 @@ class MockExchange:
         r.add_post("/admin/fault", self.fault)
         r.add_get("/admin/stats", self.stats)
         self.ext.routes(r)
+        self.okx.routes(r)
 
         async def start(app):
             self.task = asyncio.ensure_future(self.loop())

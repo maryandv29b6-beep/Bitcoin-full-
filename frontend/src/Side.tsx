@@ -5,7 +5,7 @@ import { OptionsTab, SummaryTab, WhalesTab } from "./Ext";
 
 interface Props {
   instruments: Instrument[];
-  statuses: Record<string, { status: string; last: number | null; change_pct: number | null; volume_quote: number | null }>;
+  statuses: Record<string, { status: string; last: number | null; change_pct: number | null; volume_quote: number | null; volume_base?: number | null }>;
   settings: Settings;
   update: (patch: Partial<Settings>) => void;
   openInst: (key: string) => void;
@@ -47,6 +47,8 @@ export function RightColumn(p: Props) {
     const last = st?.last ?? i.last_price ?? i.ticker?.last ?? null;
     const ch = st?.change_pct ?? i.ticker?.change_pct ?? null;
     const vol = st?.volume_quote ?? i.ticker?.volume_quote ?? null;
+    // OKX swaps publish the 24h volume only in the base coin (and contracts), not in the quote currency
+    const volBase = vol === null ? st?.volume_base ?? i.ticker?.volume_base ?? null : null;
     return (
       <div key={i.key} className={"inst-row" + (p.settings.inst === i.key ? " active" : "")} onClick={() => p.openInst(i.key)} role="button" tabIndex={0}
         onKeyDown={(e) => { if (e.key === "Enter") p.openInst(i.key); }}>
@@ -54,7 +56,8 @@ export function RightColumn(p: Props) {
         <span className="sym">{i.symbol}<span className={"dot s-" + (st?.status || i.status)} title={st?.status || i.status} /></span>
         <span className="num">{fmtPrice(last, i.tickSize)}</span>
         <span className={"num " + (ch === null ? "" : ch >= 0 ? "up" : "dn")}>{ch === null ? "—" : `${ch >= 0 ? "+" : ""}${fmtNum(ch, 2)}%`}</span>
-        <span className="num muted" title={`Объём за 24 ч, ${i.quote}`}>{vol === null ? "—" : `${fmtCompact(vol)} ${i.quote}`}</span>
+        <span className="num muted" title={volBase !== null ? `Объём за 24 ч в ${i.base}: биржа не публикует его в ${i.quote}` : i.quote ? `Объём за 24 ч, ${i.quote}` : "Объём за 24 ч"}>
+          {vol !== null ? `${fmtCompact(vol)} ${i.quote}` : volBase !== null ? `${fmtCompact(volBase)} ${i.base}` : "—"}</span>
       </div>
     );
   };

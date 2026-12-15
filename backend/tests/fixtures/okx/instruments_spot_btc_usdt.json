@@ -1,0 +1,24 @@
+{
+ "code": "0",
+ "msg": "",
+ "data": [
+  {
+   "instType": "SPOT",
+   "instId": "BTC-USDT",
+   "uly": "",
+   "instFamily": "",
+   "baseCcy": "BTC",
+   "quoteCcy": "USDT",
+   "settleCcy": "",
+   "ctVal": "",
+   "ctMult": "",
+   "ctValCcy": "",
+   "ctType": "",
+   "tickSz": "0.1",
+   "lotSz": "0.00000001",
+   "minSz": "0.00001",
+   "state": "live",
+   "listTime": "1611907686000"
+  }
+ ]
+}

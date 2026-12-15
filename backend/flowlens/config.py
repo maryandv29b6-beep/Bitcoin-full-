@@ -20,7 +20,7 @@ class InstrumentCfg:
     # optional overrides of storage steps (price units, e.g. "10" USDT)
     heatmap_step: Optional[str] = None
     footprint_step: Optional[str] = None
-    depth: Optional[int] = None          # Bybit orderbook depth / Binance snapshot limit
+    depth: Optional[int] = None          # Bybit orderbook depth / Binance snapshot limit (OKX: fixed 400)
     big_order_usd: Optional[float] = None  # large market order threshold, quote units
     wall_usd: Optional[float] = None       # minimum wall size (bucket notional), quote units
 
@@ -31,6 +31,8 @@ DEFAULT_INSTRUMENTS = [
     {"exchange": "binance", "market": "perp", "symbol": "BTCUSDT"},
     {"exchange": "bybit", "market": "spot", "symbol": "BTCUSDT"},
     {"exchange": "bybit", "market": "perp", "symbol": "BTCUSDT"},
+    {"exchange": "okx", "market": "spot", "symbol": "BTCUSDT"},     # BTC-USDT
+    {"exchange": "okx", "market": "perp", "symbol": "BTCUSDT"},     # BTC-USDT-SWAP
 ]
 
 DEMO_INSTRUMENTS = [
@@ -78,7 +80,9 @@ class Config:
     binance_perp_ws_market: str = "wss://fstream.binance.com/market"
     bybit_rest: str = "https://api.bybit.com"
     okx_rest: str = "https://www.okx.com"
-    okx_ws: str = "wss://ws.okx.com:8443"
+    okx_ws: str = "wss://ws.okx.com"      # port 443; OKX is retiring port 8443
+    okx_deep_levels: int = 5000           # OKX: REST snapshot levels beyond the streamed 400 (0 = off)
+    okx_deep_refresh_s: float = 10.0      # OKX: deep snapshot period (~55 KB gzip per 5000 levels)
     bybit_ws: str = "wss://stream.bybit.com"
     binance_weight_limit: int = 6000      # REQUEST_WEIGHT per minute (spot); we use at most 70%
     # ---- market-wide sources (public, no keys); remove a name from ext_sources to disable it

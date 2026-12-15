@@ -42,6 +42,10 @@ def kline_row(k: list) -> dict:
 class BybitAdapter(AdapterBase):
     exchange = "bybit"
 
+    @property
+    def book_note(self) -> str:
+        return f"Bybit: поток top-{self.depth} уровней; глубже данных нет, широкие полосы — null"
+
     def __init__(self, rt) -> None:
         super().__init__(rt)
         cfg = rt.cfg

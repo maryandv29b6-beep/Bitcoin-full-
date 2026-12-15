@@ -96,7 +96,8 @@ class Api:
         return {"candles_from": first.get("candles_1m"), "trades_from": first.get("trades"),
                 "book_from": first.get("depth_1m"), "heatmap_from": first.get("heatmap_1m"),
                 "footprint_from": first.get("footprint_1m"), "deriv_from": first.get("deriv_1m"),
-                "note": "История стакана собирается с момента запуска коллектора; биржа не отдаёт её задним числом."}
+                "note": "История стакана собирается с момента запуска коллектора; биржа не отдаёт её задним числом.",
+                "book_source": getattr(rt.adapter, "book_note", "")}
 
     async def _series(self, rt, tf: int, t0: int, t1: int, params: Dict[str, Any]) -> Dict[str, Any]:
         p = {**DEFAULT_PARAMS, **params}
@@ -871,7 +872,8 @@ class Api:
                 if n % int(max(1, 2 / period)) == 0:
                     await ws.send_str(json.dumps(clean({"type": "statuses", "now": now, "items": {
                         k: {"status": rt.status(), "last": (rt.pipeline.last_trade.price / SCALE) if rt.pipeline and rt.pipeline.last_trade else (rt.ticker or {}).get("last"),
-                            "change_pct": (rt.ticker or {}).get("change_pct"), "volume_quote": (rt.ticker or {}).get("volume_quote")}
+                            "change_pct": (rt.ticker or {}).get("change_pct"), "volume_quote": (rt.ticker or {}).get("volume_quote"),
+                            "volume_base": (rt.ticker or {}).get("volume_base")}
                         for k, rt in self.c.runtimes.items()}})))
                 if not sub:
                     continue

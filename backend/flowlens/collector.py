@@ -17,6 +17,7 @@ from .adapters.base import RestClient, now_ms
 from .adapters.binance import BinanceAdapter
 from .adapters.bybit import BybitAdapter
 from .adapters.demo import DemoAdapter
+from .adapters.okx import OkxAdapter
 from .book import LocalBook
 from .config import Config, InstrumentCfg
 from .models import DerivState, Instrument, Trade
@@ -25,7 +26,7 @@ from .liqfeed import LiqFeeds, MarketLiq
 from .recorder import Recorder
 from .sources import ExtSources
 from .storage import Storage
-from .sync import BinanceFuturesSync, BinanceSpotSync, BybitSync
+from .sync import BinanceFuturesSync, BinanceSpotSync, BybitSync, OkxSync
 
 try:  # not available on Windows
     import resource
@@ -34,7 +35,7 @@ except ImportError:  # pragma: no cover
 
 log = logging.getLogger("flowlens.collector")
 
-ADAPTERS = {"binance": BinanceAdapter, "bybit": BybitAdapter, "demo": DemoAdapter}
+ADAPTERS = {"binance": BinanceAdapter, "bybit": BybitAdapter, "okx": OkxAdapter, "demo": DemoAdapter}
 
 
 def default_steps(price: float, tick: int) -> Tuple[int, int]:
@@ -57,6 +58,8 @@ class InstrumentRuntime:
         self.book = LocalBook()
         if icfg.exchange == "bybit":
             self.sync: Any = BybitSync(self.book, icfg.depth or (200 if icfg.market == "spot" else 500))
+        elif icfg.exchange == "okx":
+            self.sync = OkxSync(self.book, 400)    # the `books` channel is a fixed 400-level view
         elif icfg.exchange == "binance" and icfg.market == "perp":
             self.sync = BinanceFuturesSync(self.book, icfg.depth or 1000)
         else:
@@ -121,6 +124,8 @@ class InstrumentRuntime:
                 path = "/api/v3/ticker/price" if self.inst.market == "spot" else "/fapi/v1/ticker/price"
                 d = await self.adapter.rest.get(path, {"symbol": self.inst.symbol}, weight=2)
                 return float(d["price"])
+            if self.inst.exchange == "okx":
+                return await self.adapter.reference_price()
             d = await self.adapter.rest.get("/v5/market/tickers", {"category": self.adapter.category,
                                                                     "symbol": self.inst.symbol})
             return float(d["result"]["list"][0]["lastPrice"])
@@ -279,6 +284,10 @@ class InstrumentRuntime:
             "latency_ms": {"book": self.latency("book"), "trades": self.latency("trades")},
             "book_epoch": self.book.epoch,
             "book_levels": [len(self.book.bids), len(self.book.asks)],
+            "deep_book": ({"levels": [len(self.book.deep_bids), len(self.book.deep_asks)],
+                           "age_ms": now_ms() - self.book.deep_t, "seq": self.book.deep_seq}
+                          if self.book.deep_t is not None else None),
+            "book_source": getattr(self.adapter, "book_note", ""),
             "sync": st,
             "sync_rules": self.sync.name,
             "trade_dupes": self.pipeline.seq.duplicates if self.pipeline else 0,

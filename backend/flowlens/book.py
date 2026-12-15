@@ -8,6 +8,12 @@ the best price and the deepest snapshot level (``bid_floor`` / ``ask_ceil``).
 For top-N streaming books (Bybit ``orderbook.N``) the complete range is the
 range of the N levels currently held.
 
+Deep layer (OKX): the stream covers only a top-N window, so levels beyond the
+window can come from a periodic REST snapshot (``set_deep``). They are used
+only strictly beyond the window edge (the stream is authoritative inside the
+window), they are as old as the snapshot (``deep_t``), and the adapter drops
+the layer when the snapshot gets too old (``clear_deep``).
+
 Every metric derived from the book reports which part of the requested range
 is covered. A band that is not fully covered is returned as ``None`` with its
 coverage fraction, never as a smaller number.
@@ -29,6 +35,7 @@ class LocalBook:
     __slots__ = (
         "bids", "asks", "update_id", "bid_floor", "ask_ceil", "valid", "epoch",
         "top_n", "last_exch_ts", "crossed_count",
+        "deep_bids", "deep_asks", "deep_floor", "deep_ceil", "deep_t", "deep_seq",
     )
 
     def __init__(self, top_n: Optional[int] = None) -> None:
@@ -42,6 +49,12 @@ class LocalBook:
         self.top_n = top_n           # coverage from held levels (top-N books)
         self.last_exch_ts: Optional[int] = None
         self.crossed_count = 0
+        self.deep_bids: Dict[int, int] = {}
+        self.deep_asks: Dict[int, int] = {}
+        self.deep_floor: int = 0             # lowest bid of the deep snapshot (0 = whole side)
+        self.deep_ceil: Optional[int] = None  # highest ask of the deep snapshot (None = whole side)
+        self.deep_t: Optional[int] = None     # receive time of the deep snapshot, ms (None = no layer)
+        self.deep_seq: Optional[int] = None
 
     # ---- mutation -------------------------------------------------------
     def invalidate(self) -> None:
@@ -84,6 +97,35 @@ class LocalBook:
             else:
                 a.pop(parse(p), None)
 
+    def set_deep(self, bids: Iterable[Sequence[str]], asks: Iterable[Sequence[str]], limit: int,
+                 t: int, seq: Optional[int] = None) -> None:
+        """Replace the deep layer with a REST snapshot of up to ``limit`` levels per side."""
+        db: Dict[int, int] = {}
+        da: Dict[int, int] = {}
+        for p, q, *_ in bids:
+            qi = parse(q)
+            if qi:
+                db[parse(p)] = qi
+        for p, q, *_ in asks:
+            qi = parse(q)
+            if qi:
+                da[parse(p)] = qi
+        self.deep_bids, self.deep_asks = db, da
+        self.deep_floor = min(db) if (db and len(db) >= limit) else 0
+        self.deep_ceil = max(da) if (da and len(da) >= limit) else None
+        self.deep_t, self.deep_seq = t, seq
+
+    def clear_deep(self) -> None:
+        self.deep_bids, self.deep_asks = {}, {}
+        self.deep_floor, self.deep_ceil, self.deep_t, self.deep_seq = 0, None, None, None
+
+    def _window(self) -> Tuple[int, Optional[int]]:
+        """Edges of the streamed window: (lowest held bid, highest held ask) when
+        a side holds top_n levels, else 0/None (the whole side is held)."""
+        lo = min(self.bids) if len(self.bids) >= (self.top_n or 0) and self.bids else 0
+        hi = max(self.asks) if len(self.asks) >= (self.top_n or 0) and self.asks else None
+        return lo, hi
+
     def copy_from(self, other: "LocalBook") -> None:
         self.bids = other.bids
         self.asks = other.asks
@@ -114,8 +156,16 @@ class LocalBook:
     def known_range(self) -> Tuple[int, Optional[int]]:
         """(lowest known bid price, highest known ask price); 0/None = unbounded."""
         if self.top_n is not None:
-            lo = min(self.bids) if len(self.bids) >= self.top_n else 0
-            hi = max(self.asks) if len(self.asks) >= self.top_n else None
+            lo, hi = self._window()
+            if self.deep_t is not None:
+                # The snapshot extends the known range only where it reaches beyond
+                # the window AND still overlaps it (after a large move a stale
+                # snapshot can end short of the window: the gap is unknown, not empty).
+                db, da = self.deep_bids, self.deep_asks
+                if lo and db and lo <= max(db) and self.deep_floor < lo:
+                    lo = self.deep_floor
+                if hi is not None and da and min(da) <= hi and (self.deep_ceil is None or self.deep_ceil > hi):
+                    hi = self.deep_ceil
             return lo, hi
         return self.bid_floor, self.ask_ceil
 
@@ -169,6 +219,33 @@ class LocalBook:
             if p <= heat_ceil:
                 idx = p // heat_step
                 ha[idx] = ha.get(idx, 0) + q
+        if self.deep_t is not None and self.top_n is not None:
+            # deep layer: only strictly beyond the streamed window (the stream is authoritative inside it)
+            w_lo, w_hi = self._window()
+            if w_lo:
+                for p, q in self.deep_bids.items():
+                    if p < w_lo:
+                        if p >= outer_b:
+                            k = 0
+                            while p < bid_lim[k]:
+                                k += 1
+                            b_qty[k] += q
+                            b_not[k] += p * q
+                        if p >= heat_floor:
+                            idx = p // heat_step
+                            hb[idx] = hb.get(idx, 0) + q
+            if w_hi is not None:
+                for p, q in self.deep_asks.items():
+                    if p > w_hi:
+                        if p <= outer_a:
+                            k = 0
+                            while p > ask_lim[k]:
+                                k += 1
+                            a_qty[k] += q
+                            a_not[k] += p * q
+                        if p <= heat_ceil:
+                            idx = p // heat_step
+                            ha[idx] = ha.get(idx, 0) + q
         # cumulative sums and coverage per band
         cb_q = cb_n = ca_q = ca_n = 0
         out_b: List[Tuple[int, int, float]] = []

@@ -14,7 +14,8 @@ Actions returned:
 from __future__ import annotations
 
 from collections import deque
-from typing import Any, Deque, Dict, List, Optional
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from typing import Any, Deque, Dict, Iterable, List, Optional, Sequence
 
 from .book import LocalBook
 
@@ -325,4 +326,137 @@ class BybitSync:
         return []
 
     def on_snapshot(self, snap: Any) -> List[str]:
+        return []
+
+
+_Q8 = Decimal("0.00000001")
+
+
+def scale_size(sz: str, mult: Optional[Decimal]) -> str:
+    """Convert a size string by an exact decimal multiplier (OKX derivatives:
+    contracts x ctVal x ctMult = base units). The result is rounded to the
+    1e-8 grid of the local book; a non-zero size never rounds to zero (that
+    would delete a level that still exists)."""
+    if mult is None:
+        return sz
+    try:
+        v = Decimal(sz) * mult
+    except InvalidOperation:
+        raise ValueError(f"bad size: {sz!r}")
+    if not v:
+        return "0"
+    if v.as_tuple().exponent < -8:
+        q = v.quantize(_Q8, rounding=ROUND_HALF_EVEN)
+        v = q if q else _Q8
+    return format(v, "f")
+
+
+def scale_levels(levels: Iterable[Sequence[str]], mult: Optional[Decimal]) -> List[List[str]]:
+    if mult is None:
+        return [list(lv[:2]) for lv in levels]
+    return [[lv[0], scale_size(lv[1], mult)] for lv in levels]
+
+
+class OkxSync:
+    """OKX v5 ``books`` channel (public WebSocket, 400 levels, pushes every 100 ms).
+
+    Documented procedure (Order book channel, "Sequence ID"):
+      * the first push after subscribing is ``action: snapshot`` with 400
+        levels per side and ``prevSeqId = -1``;
+      * every ``action: update`` carries absolute sizes, size "0" deletes the
+        level; its ``prevSeqId`` must equal the ``seqId`` of the previous push;
+      * without changes for ~60 s OKX sends a heartbeat: empty bids/asks with
+        ``seqId == prevSeqId`` (= the last seqId);
+      * during maintenance the sequence can be reset: ``seqId < prevSeqId``
+        while ``prevSeqId`` still matches - accepted, counted in seq_jumps;
+      * ``prevSeqId`` != last ``seqId`` is a gap: the book is invalidated and
+        the adapter re-subscribes, OKX then pushes a new snapshot;
+      * ``checksum`` is deprecated by OKX (always 0) and not used.
+
+    The channel is a top-400 view. After every push the local book keeps only
+    the best ``depth`` levels per side, so a level that left the exchange's
+    top-400 window is not kept as stale depth; coverage is top-N
+    (``book.top_n``): wider bands than the 400 held levels are reported as not
+    covered (null), never as smaller numbers.
+
+    Sizes of SWAP/FUTURES are in contracts; ``size_mult`` (ctVal x ctMult,
+    set by the adapter from /api/v5/public/instruments) converts them exactly
+    to base units. Spot sizes are already in the base currency.
+    """
+
+    name = "okx"
+
+    def __init__(self, book: LocalBook, depth: int = 400) -> None:
+        self.book = book
+        self.book.top_n = depth
+        self.depth = depth
+        self.size_mult: Optional[Decimal] = None
+        self.state = "init"           # init -> live; gap -> (resubscribe) -> live
+        self.seq: Optional[int] = None
+        self.stats = SyncStats()
+
+    def reset(self) -> None:
+        self.book.invalidate()
+        self.state = "init"
+        self.seq = None
+
+    def request_refresh(self) -> List[str]:
+        return []
+
+    def on_snapshot(self, snap: Any) -> List[str]:
+        return []
+
+    def _truncate(self) -> None:
+        n = self.depth
+        b, a = self.book.bids, self.book.asks
+        if len(b) > n:
+            for p in sorted(b, reverse=True)[n:]:
+                del b[p]
+        if len(a) > n:
+            for p in sorted(a)[n:]:
+                del a[p]
+
+    def on_message(self, msg: dict) -> List[str]:
+        out: List[str] = []
+        action = msg.get("action")
+        for d in msg.get("data") or []:
+            out += self._on_item(action, d)
+        return out
+
+    def _on_item(self, action: Optional[str], d: dict) -> List[str]:
+        self.stats.events += 1
+        try:
+            seq = int(d["seqId"])
+            prev = int(d.get("prevSeqId", -1))
+        except (KeyError, TypeError, ValueError):
+            self.stats.ignored += 1
+            return []
+        if d.get("ts"):
+            self.book.last_exch_ts = int(d["ts"])
+        if action == "snapshot":
+            self.book.load_snapshot(scale_levels(d.get("bids") or [], self.size_mult),
+                                    scale_levels(d.get("asks") or [], self.size_mult), seq, None)
+            self._truncate()
+            self.seq = seq
+            self.state = "live"
+            self.stats.resyncs += 1
+            return ["synced"]
+        if self.state != "live":
+            self.stats.ignored += 1        # updates before the (new) snapshot
+            return []
+        if prev != self.seq:
+            self.stats.gaps += 1
+            self.book.invalidate()
+            self.state = "gap"
+            self.seq = None
+            return ["gap", "need_snapshot"]
+        if seq < prev:
+            self.stats.seq_jumps += 1      # documented maintenance reset of the sequence
+        bids, asks = d.get("bids") or [], d.get("asks") or []
+        if bids or asks:
+            self.book.apply(scale_levels(bids, self.size_mult), scale_levels(asks, self.size_mult))
+            self._truncate()
+            self.stats.applied += 1
+        self.seq = seq
+        self.book.update_id = seq
         return []

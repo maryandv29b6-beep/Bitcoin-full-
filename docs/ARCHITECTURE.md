@@ -6,8 +6,9 @@ flowchart LR
     BS[Binance Spot<br/>REST + WS]
     BF[Binance USD-M<br/>REST + WS /public, /market]
     BY[Bybit v5<br/>REST + WS]
+    OK[OKX v5<br/>REST + WS /ws/v5/public]
   end
-  BS & BF & BY --> AD[Адаптеры<br/>adapters/*.py]
+  BS & BF & BY & OK --> AD[Адаптеры<br/>adapters/*.py]
   DEMO[DEMO-симулятор] --> AD
   AD --> SY[Синхронизация стакана<br/>sync.py]
   SY --> LB[Локальный стакан<br/>book.py: целые тики/лоты]
@@ -37,9 +38,9 @@ flowchart LR
 | Модуль | Назначение |
 |---|---|
 | `numeric.py` | Точный разбор десятичных строк в целые с масштабом 1e8. |
-| `book.py` | Локальный стакан (dict цена→количество), покрытие глубины, отсчёт полос и бакетов карты. |
-| `sync.py` | Конечные автоматы синхронизации: `BinanceSpotSync` (U/u), `BinanceFuturesSync` (pu), `BybitSync` (snapshot/delta). Чистые: на вход сообщения, на выход действия (`need_snapshot`, `gap`, `synced`, `refreshed`). |
-| `adapters/` | I/O: REST с учётом веса и `Retry-After`, переподключаемые WS со сторожем тишины, разбор сообщений конкретной биржи. |
+| `book.py` | Локальный стакан (dict цена→количество), покрытие глубины, отсчёт полос и бакетов карты. Глубокий слой для top-N потоков (OKX): уровни REST-снимка только за краем окна потока, с возрастом снимка. |
+| `sync.py` | Конечные автоматы синхронизации: `BinanceSpotSync` (U/u), `BinanceFuturesSync` (pu), `BybitSync` (snapshot/delta), `OkxSync` (seqId/prevSeqId, окно 400 уровней, перевод контрактов в монету). Чистые: на вход сообщения, на выход действия (`need_snapshot`, `gap`, `synced`, `refreshed`). |
+| `adapters/` | I/O: REST с учётом веса и `Retry-After`, переподключаемые WS со сторожем тишины, разбор сообщений конкретной биржи. `okx.py`: `instId` из символа, спецификация контракта, подписки `books`/`trades`/`tickers` (+ `open-interest`, `funding-rate`, `mark-price`, `liquidation-orders` у свопов), текстовый `ping`, переподписка на стакан при разрыве, периодический снимок `books-full` для глубины за окном 400 уровней. |
 | `liqfeed.py` | Ликвидации по всему рынку: потоки Binance `!forceOrder@arr`, OKX `liquidation-orders`, Bybit `liquidation.{symbol}`, DEMO; агрегатор по бирже, активу и минуте. |
 | `liqmap.py` | Оценочная карта ликвидаций из изменений открытого интереса и свечей; ключевые уровни, таблица ходов цены, перекос. |
 | `events.py` | Крупные рыночные ордера (сведение исполнений одной тейкер-заявки) и стенки стакана со временем жизни; детерминированы, как конвейер. |
@@ -50,7 +51,7 @@ flowchart LR
 | `api.py` | Маршруты FlowLens (не адреса бирж), live-поток для UI. |
 | `screener.py`, `alerts.py` | Скринер и правила алертов (расширения), Telegram — опционально. |
 | `recorder.py` | Запись сырых сообщений и воспроизведение. |
-| `simulator.py`, `adapters/demo.py`, `mockexchange.py` | Синтетический рынок: DEMO-источник (всегда помечен DEMO) и тестовая биржа с инъекцией сбоев. |
+| `simulator.py`, `adapters/demo.py`, `mockexchange.py`, `mockokx.py` | Синтетический рынок: DEMO-источник (всегда помечен DEMO) и тестовая биржа с инъекцией сбоев (в том числе протокол OKX v5 и разрыв `seqId`). |
 | `sources/__init__.py` | `ExtSources`: запуск рыночных источников, статусы (`SourceState`), общий REST-клиент с бюджетом веса на хост, запись рядов, контекст для строки над графиком. |
 | `sources/options.py` | Deribit: разбор имён, Блэк-76, max pain, ATM IV, RR25/BF25, постоянный срок 30 дней, уровни для графика. |
 | `sources/hyperliquid.py` | Hyperliquid: поток сделок (WS) → крупные заявки тейкеров; потоковый разбор leaderboard (39 МБ без загрузки в память); опрос позиций по кругу, события позиций, исключение маркет-мейкеров, расстояние до ликвидации. |
@@ -64,8 +65,8 @@ flowchart LR
 |---|---|---|
 | Instrument | `models.Instrument`, таблица `instruments` | exchange, market, symbol, base, quote, tickSize, quantityStep, contractSpec (+ шаги хранения в `meta`) |
 | Trade | `models.Trade` | tradeId, seq, eventTime (exchange), receiveTime, price, quantity, aggressor, count, granularity (`raw`/`aggregate`) |
-| BookEvent | сырые сообщения биржи (в `recorder`) | метаданные последовательности (U/u/pu или u/seq), время, стороны, цены, количества, признак снимка |
-| BookSnapshot | REST-снимок / Bybit `snapshot` | lastUpdateId, уровни; покрытие — в `LocalBook` |
+| BookEvent | сырые сообщения биржи (в `recorder`) | метаданные последовательности (U/u/pu, u/seq или seqId/prevSeqId), время, стороны, цены, количества, признак снимка |
+| BookSnapshot | REST-снимок / Bybit `snapshot` / OKX `action: snapshot` | lastUpdateId или seqId, уровни; покрытие — в `LocalBook` |
 | Candle | таблица `candles_1m` | OHLC, объёмы buy/sell/unknown (кол-во и номинал), число сделок, источник, полнота |
 | Кадр стакана | таблица `depth_1m` | mid, спред, задержка, `B_r`/`A_r` и покрытие по полосам, время отсчётов, граница новой последовательности |
 | Карта глубины | таблица `heatmap_1m` | бакеты: среднее и максимум бидов/асков |

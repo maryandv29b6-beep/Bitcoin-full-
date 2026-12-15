@@ -13,7 +13,7 @@ UNKNOWN = 0
 
 @dataclass
 class Instrument:
-    exchange: str            # binance | bybit | demo
+    exchange: str            # binance | bybit | okx | demo
     market: str              # spot | perp
     symbol: str              # BTCUSDT
     base: str = ""

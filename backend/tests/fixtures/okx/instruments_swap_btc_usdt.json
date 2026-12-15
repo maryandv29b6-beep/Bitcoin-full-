@@ -1,0 +1,24 @@
+{
+ "code": "0",
+ "msg": "",
+ "data": [
+  {
+   "instType": "SWAP",
+   "instId": "BTC-USDT-SWAP",
+   "uly": "BTC-USDT",
+   "instFamily": "BTC-USDT",
+   "baseCcy": "",
+   "quoteCcy": "",
+   "settleCcy": "USDT",
+   "ctVal": "0.01",
+   "ctMult": "1",
+   "ctValCcy": "BTC",
+   "ctType": "linear",
+   "tickSz": "0.1",
+   "lotSz": "0.01",
+   "minSz": "0.01",
+   "state": "live",
+   "listTime": "1573557408000"
+  }
+ ]
+}

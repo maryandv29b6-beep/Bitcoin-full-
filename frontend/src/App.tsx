@@ -471,6 +471,7 @@ export default function App() {
                               <select value={p.opts.depth || "0.01"} onChange={(e) => update({ panels: settings.panels.map((q) => (q.id === p.id ? { ...q, opts: { ...q.opts, depth: e.target.value } } : q)) })} aria-label="Глубина">
                                 <option value="0.0025">0.25 %</option><option value="0.005">0.5 %</option><option value="0.01">1 %</option><option value="0.03">3 %</option><option value="0.05">5 %</option><option value="0.1">10 %</option>
                               </select>
+                              {bookSource(data) && <span className="pinfo" tabIndex={0} title={bookSource(data)} aria-label={`Источник стакана: ${bookSource(data)}`}>ⓘ</span>}
                             </span>
                           )}
                           <span className="pcollapse">{isCol ? "▸" : "▾"}</span>
@@ -526,6 +527,12 @@ function LastLine({ d, tick }: { d: ChartData; tick?: string }) {
   );
 }
 
+const bookSource = (d: ChartData | null | undefined): string => {
+  const v = d?.availability.book_source;
+  return typeof v === "string" ? v : "";
+};
+const escHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
+
 function Availability({ d }: { d: ChartData }) {
   const bf = d.availability.book_from as number | null;
   if (!bf) return <span className="avail">Стакан: данных ещё нет — история собирается с момента запуска</span>;
@@ -535,7 +542,7 @@ function Availability({ d }: { d: ChartData }) {
 
 function ContextBar({ ctx }: { ctx: ContextData }) {
   const pct = (v: number | null | undefined, d = 2) => (v === null || v === undefined ? "—" : `${v >= 0 ? "+" : "−"}${fmtNum(Math.abs(v), d)}%`);
-  const ex = (e: string) => ({ binance: "Bin", bybit: "Byb", demo: "Demo" }[e] || e);
+  const ex = (e: string) => ({ binance: "Bin", bybit: "Byb", okx: "OKX", demo: "Demo" }[e] || e);
   const liq = ctx.liquidations;
   const oi = ctx.perps.find((p) => p.oi !== null);
   return (
@@ -600,6 +607,7 @@ function tooltipHtml(d: ChartData, i: number, inst: Instrument | null, big: BigO
   const dz = I.belts.items.map((b) => `${(b.lo * 100).toFixed(2)}–${(b.hi * 100).toFixed(2)}%: bid ${zTxt(b.bid.z[i], b.bid.status[i])} / ask ${zTxt(b.ask.z[i], b.ask.status[i])}`);
   rows.push(`z (база ${I.belts.base}): ${dz.join(" · ")}`);
   rows.push(`Качество стакана: время ${pctOrDash(dep.time_cov[i])}, спред ${fmtNum(dep.spread_bps[i], 2)} bps, задержка ${dep.lag_ms[i] === null ? "—" : Math.round(dep.lag_ms[i] as number) + " мс"}${dep.epoch_start[i] ? " · ресинхронизация" : ""}`);
+  if (bookSource(d)) rows.push(`<span class="muted">Источник стакана: ${escHtml(bookSource(d))}</span>`);
   const tf = d.t.length > 1 ? d.t[1] - d.t[0] : 60_000;
   const inCandle = big.filter((o) => o.t >= d.t[i] && o.t < d.t[i] + tf);
   if (inCandle.length) {

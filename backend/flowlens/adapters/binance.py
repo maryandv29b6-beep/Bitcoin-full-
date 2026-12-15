@@ -58,6 +58,11 @@ class BinanceAdapter(AdapterBase):
     exchange = "binance"
     supports_seq_trades = True
 
+    @property
+    def book_note(self) -> str:
+        return (f"Binance: REST-снимок {self.snapshot_limit} уровней + поток всех изменений (100 мс), "
+                "точная синхронизация; глубже снимка — null")
+
     def __init__(self, rt) -> None:
         super().__init__(rt)
         cfg = rt.cfg

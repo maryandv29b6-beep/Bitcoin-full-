@@ -6,9 +6,13 @@
     {"exchange": "binance", "market": "spot", "symbol": "ETHUSDT"},
     {"exchange": "binance", "market": "perp", "symbol": "BTCUSDT"},
     {"exchange": "bybit", "market": "spot", "symbol": "BTCUSDT"},
-    {"exchange": "bybit", "market": "perp", "symbol": "BTCUSDT"}
+    {"exchange": "bybit", "market": "perp", "symbol": "BTCUSDT"},
+    {"exchange": "okx", "market": "spot", "symbol": "BTCUSDT"},
+    {"exchange": "okx", "market": "perp", "symbol": "BTCUSDT"}
   ],
   "heatmap_range_pct": 3.0,
+  "okx_deep_levels": 5000,
+  "okx_deep_refresh_s": 10,
   "kline_backfill_days": 3,
   "retention_days": 14,
   "record_raw": false,

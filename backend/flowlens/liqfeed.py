@@ -88,7 +88,7 @@ def parse_okx(msg: dict, specs: Dict[str, dict]) -> List[LiqEvent]:
                 continue
             if sz <= 0 or px <= 0 or spec is None:
                 continue
-            ct_val = float(spec.get("ctVal") or 0)
+            ct_val = float(spec.get("ctVal") or 0) * float(spec.get("ctMult") or 1)
             if spec.get("ctType") == "inverse":
                 notional = sz * ct_val                 # contract value is in USD
                 qty = notional / px
@@ -195,7 +195,7 @@ class FeedRuntime:
 
 NOTES = {
     "binance": "Binance отдаёт не больше одной ликвидации в секунду на символ: суммы занижены",
-    "okx": "OKX: все бессрочные свопы, размер переведён из контрактов по ctVal",
+    "okx": "OKX: все бессрочные свопы, размер переведён из контрактов (ctVal × ctMult); по документации OKX поток показывает не все ликвидации",
     "bybit": "Bybit: самые торгуемые USDT-фьючерсы, по одной подписке на символ",
     "demo": "DEMO: синтетические события",
 }
@@ -283,7 +283,10 @@ class LiqFeeds:
                 self._on_event(rt, parse_okx(msg, self.okx_specs))
 
         sub = lambda: [{"op": "subscribe", "args": [{"channel": "liquidation-orders", "instType": "SWAP"}]}]
-        await self._conn(rt, f"{self.cfg.okx_ws}/ws/v5/public", on_msg, sub, ping=lambda: "ping", ping_s=25).run()
+        # liquidations are sparse: a "pong" more often than stale_after_s keeps a healthy connection LIVE
+        ping_s = max(2.0, min(20.0, self.cfg.stale_after_s * 0.8))
+        await self._conn(rt, f"{self.cfg.okx_ws.rstrip('/')}/ws/v5/public", on_msg, sub, ping=lambda: "ping",
+                         ping_s=ping_s).run()
 
     # -- Bybit: one topic per symbol for the most traded USDT perpetuals
     async def _start_bybit(self, rt: FeedRuntime) -> None:
