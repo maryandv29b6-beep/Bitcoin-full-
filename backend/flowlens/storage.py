@@ -183,6 +183,38 @@ class Storage:
     def purge_market_liq(self, retention_days: float) -> None:
         self.db.execute("DELETE FROM liq_market_1m WHERE t < ?", (int(time.time() * 1000 - retention_days * 86400_000),))
 
+    # ---- market-wide sources ------------------------------------------------------------
+    def upsert_ext(self, rows: Iterable[Tuple[str, int, float]]) -> None:
+        self.db.executemany("INSERT OR REPLACE INTO ext_series (key,t,v) VALUES (?,?,?)", list(rows))
+
+    def last_ext_t(self, key: str) -> Optional[int]:
+        row = self.db.execute("SELECT MAX(t) FROM ext_series WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def delete_demo_ext(self) -> None:
+        """A DEMO run starts from clean DEMO rows; real rows are never touched."""
+        self.db.execute("DELETE FROM ext_series WHERE key LIKE 'demo:%'")
+        self.db.execute("DELETE FROM hl_trades WHERE src='demo'")
+        self.db.execute("DELETE FROM hl_events WHERE src='demo'")
+
+    def insert_hl_trades(self, src: str, rows: Iterable[dict]) -> None:
+        self.db.executemany(
+            "INSERT INTO hl_trades (src,t,coin,side,price,qty,notional,fills,taker,maker,maker_share) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [(src, r["t"], r["coin"], r["side"], r["price"], r["qty"], r["notional"], r["fills"], r["taker"], r.get("maker"),
+              r.get("maker_share")) for r in rows])
+
+    def insert_hl_events(self, src: str, rows: Iterable[dict]) -> None:
+        self.db.executemany(
+            "INSERT INTO hl_events (src,t,address,coin,kind,side,size_before,size_after,notional,price,position_value)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [(src, r["t"], r["address"], r["coin"], r["kind"], r["side"], r["size_before"], r["size_after"], r["notional"],
+              r["price"], r["position_value"]) for r in rows])
+
+    def purge_ext(self, retention_days: float) -> None:
+        cut = int(time.time() * 1000 - retention_days * 86400_000)
+        for tbl in ("ext_series", "hl_trades", "hl_events"):
+            self.db.execute(f"DELETE FROM {tbl} WHERE t < ?", (cut,))
+
     def quality_event(self, iid: int, kind: str, t_start: int, t_end: Optional[int] = None, detail: str = "") -> None:
         self.db.execute("INSERT INTO quality_events (instrument_id,t_start,t_end,kind,detail) VALUES (?,?,?,?,?)",
                         (iid, t_start, t_end, kind, detail))
@@ -295,6 +327,41 @@ def q_market_liq(db: sqlite3.Connection, t0: int, t1: int) -> List[dict]:
         "SELECT exchange,base,t,long_usd,short_usd,long_n,short_n FROM liq_market_1m WHERE t>=? AND t<?", (t0, t1))]
 
 
+def q_ext(db: sqlite3.Connection, key: str, t0: int, t1: int) -> List[Tuple[int, float]]:
+    return [(r[0], r[1]) for r in db.execute("SELECT t,v FROM ext_series WHERE key=? AND t>=? AND t<? ORDER BY t", (key, t0, t1))]
+
+
+def q_hl_trades(db: sqlite3.Connection, src: str, t0: int, t1: int, min_notional: float = 0.0, coin: Optional[str] = None,
+                limit: int = 300) -> List[dict]:
+    sql = ("SELECT t,coin,side,price,qty,notional,fills,taker,maker,maker_share FROM hl_trades"
+           " WHERE src=? AND t>=? AND t<? AND notional>=?")
+    args: list = [src, t0, t1, min_notional]
+    if coin:
+        sql += " AND coin=?"
+        args.append(coin)
+    return [dict(r) for r in db.execute(sql + " ORDER BY t DESC LIMIT ?", (*args, limit))]
+
+
+def q_hl_trade_sums(db: sqlite3.Connection, src: str, t0: int, t1: int, min_notional: float = 0.0,
+                    coin: Optional[str] = None) -> Dict[str, Dict[str, float]]:
+    sql = "SELECT side, SUM(notional), COUNT(*) FROM hl_trades WHERE src=? AND t>=? AND t<? AND notional>=?"
+    args: list = [src, t0, t1, min_notional]
+    if coin:
+        sql += " AND coin=?"
+        args.append(coin)
+    return {r[0]: {"notional": r[1] or 0.0, "count": r[2]} for r in db.execute(sql + " GROUP BY side", args)}
+
+
+def q_hl_events(db: sqlite3.Connection, src: str, t0: int, t1: int, coin: Optional[str] = None, limit: int = 200) -> List[dict]:
+    sql = ("SELECT t,address,coin,kind,side,size_before,size_after,notional,price,position_value FROM hl_events"
+           " WHERE src=? AND t>=? AND t<?")
+    args: list = [src, t0, t1]
+    if coin:
+        sql += " AND coin=?"
+        args.append(coin)
+    return [dict(r) for r in db.execute(sql + " ORDER BY t DESC LIMIT ?", (*args, limit))]
+
+
 def q_quality(db: sqlite3.Connection, iid: int, t0: int, t1: int) -> List[dict]:
     return [dict(r) for r in db.execute(
         "SELECT t_start,t_end,kind,detail FROM quality_events WHERE instrument_id=? AND t_start>=? AND t_start<? ORDER BY t_start",
@@ -313,6 +380,7 @@ def q_first(db: sqlite3.Connection, iid: int) -> Dict[str, Optional[int]]:
 
 def q_sizes(db: sqlite3.Connection) -> Dict[str, int]:
     out = {}
-    for tbl in ("candles_1m", "depth_1m", "heatmap_1m", "footprint_1m", "deriv_1m", "quality_events", "big_orders", "walls"):
+    for tbl in ("candles_1m", "depth_1m", "heatmap_1m", "footprint_1m", "deriv_1m", "quality_events", "big_orders", "walls",
+                "liq_market_1m", "ext_series", "hl_trades", "hl_events"):
         out[tbl] = db.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
     return out

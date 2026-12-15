@@ -64,18 +64,29 @@ class RestClient:
 
     async def get(self, path: str, params: Optional[Dict[str, Any]] = None, weight: int = 1,
                   timeout: float = 15.0) -> Any:
+        return await self.request("GET", path, params=params, weight=weight, timeout=timeout)
+
+    async def post(self, path: str, body: Any, weight: int = 1, timeout: float = 15.0) -> Any:
+        return await self.request("POST", path, body=body, weight=weight, timeout=timeout)
+
+    async def request(self, method: str, path: str, params: Optional[Dict[str, Any]] = None, body: Any = None,
+                      weight: int = 1, timeout: float = 15.0) -> Any:
         await self._throttle(weight)
         self.requests += 1
+        url = path if path.startswith("http") else self.base + path
         try:
-            async with self.session.get(self.base + path, params=params,
-                                        timeout=aiohttp.ClientTimeout(total=timeout)) as r:
+            async with self.session.request(method, url, params=params, json=body,
+                                            timeout=aiohttp.ClientTimeout(total=timeout)) as r:
                 if self.weight_header and r.headers.get(self.weight_header):
                     try:
                         self.server_used = int(r.headers[self.weight_header])
                     except ValueError:
                         pass
                 if r.status in (418, 429):
-                    retry = float(r.headers.get("Retry-After", "60"))
+                    try:
+                        retry = float(r.headers.get("Retry-After", "60"))
+                    except ValueError:              # HTTP-date form
+                        retry = 60.0
                     self.blocked_until = time.monotonic() + retry
                     self.errors += 1
                     raise RateLimited(f"{self.name} {r.status}, retry after {retry}s")

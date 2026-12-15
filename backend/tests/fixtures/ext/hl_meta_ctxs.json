@@ -1,0 +1,113 @@
+[
+ {
+  "universe": [
+   {
+    "szDecimals": 5,
+    "name": "BTC",
+    "maxLeverage": 40,
+    "marginTableId": 56
+   },
+   {
+    "szDecimals": 4,
+    "name": "ETH",
+    "maxLeverage": 25,
+    "marginTableId": 55
+   },
+   {
+    "szDecimals": 2,
+    "name": "ATOM",
+    "maxLeverage": 5,
+    "marginTableId": 5
+   },
+   {
+    "szDecimals": 1,
+    "name": "MATIC",
+    "maxLeverage": 20,
+    "marginTableId": 20,
+    "isDelisted": true
+   },
+   {
+    "szDecimals": 1,
+    "name": "DYDX",
+    "maxLeverage": 5,
+    "marginTableId": 5
+   }
+  ],
+  "marginTables": [],
+  "collateralToken": 0
+ },
+ [
+  {
+   "funding": "0.0000038753",
+   "openInterest": "45512.57866",
+   "prevDayPx": "46886.0",
+   "dayNtlVlm": "4221983516.0974664688",
+   "premium": "-0.0005070211",
+   "oraclePx": "45363.0",
+   "markPx": "45340.0",
+   "midPx": "45339.5",
+   "impactPxs": [
+    "45339.0",
+    "45340.0"
+   ],
+   "dayBaseVlm": "92874.71586"
+  },
+  {
+   "funding": "0.000004384",
+   "openInterest": "759329.8690000001",
+   "prevDayPx": "1452.3",
+   "dayNtlVlm": "1087367868.7065401077",
+   "premium": "-0.0004975519",
+   "oraclePx": "1386.79",
+   "markPx": "1386.1",
+   "midPx": "1386.05",
+   "impactPxs": [
+    "1386.0",
+    "1386.1"
+   ],
+   "dayBaseVlm": "775679.6404"
+  },
+  {
+   "funding": "-0.000029744",
+   "openInterest": "2455135.0",
+   "prevDayPx": "0.9796",
+   "dayNtlVlm": "649430.7576810002",
+   "premium": "-0.0004294149",
+   "oraclePx": "0.9315",
+   "markPx": "0.9299",
+   "midPx": "0.9298",
+   "impactPxs": [
+    "0.9286",
+    "0.9311"
+   ],
+   "dayBaseVlm": "680976.3100000002"
+  },
+  {
+   "funding": "0.0",
+   "openInterest": "0.0",
+   "prevDayPx": "0.37621",
+   "dayNtlVlm": "0.0",
+   "premium": null,
+   "oraclePx": "0.3754",
+   "markPx": "0.37621",
+   "midPx": null,
+   "impactPxs": null,
+   "dayBaseVlm": "0.0"
+  },
+  {
+   "funding": "0.0000125",
+   "openInterest": "15966904.8000000007",
+   "prevDayPx": "0.05588",
+   "dayNtlVlm": "68390.71477",
+   "premium": "0.0",
+   "oraclePx": "0.05211",
+   "markPx": "0.05204",
+   "midPx": "0.05201",
+   "impactPxs": [
+    "0.05186",
+    "0.05214"
+   ],
+   "dayBaseVlm": "1264169.8999999992"
+  }
+ ]
+]

@@ -44,7 +44,7 @@ async def scenario(tmp_path):
                  binance_perp_rest=f"http://127.0.0.1:{mport}", binance_perp_ws_public=f"ws://127.0.0.1:{mport}/public",
                  binance_perp_ws_market=f"ws://127.0.0.1:{mport}/market",
                  kline_backfill_days=0.05, stale_after_s=5, reconnect_after_s=10, flush_ms=500,
-                 big_order_usd=20_000, liq_feeds=["binance", "bybit"],
+                 big_order_usd=20_000, liq_feeds=["binance", "bybit"], ext_sources=[],
                  bybit_rest=f"http://127.0.0.1:{mport}", bybit_ws=f"ws://127.0.0.1:{mport}")
     storage = Storage(cfg.db_path)
     col = Collector(cfg, storage)

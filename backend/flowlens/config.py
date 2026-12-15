@@ -81,6 +81,37 @@ class Config:
     okx_ws: str = "wss://ws.okx.com:8443"
     bybit_ws: str = "wss://stream.bybit.com"
     binance_weight_limit: int = 6000      # REQUEST_WEIGHT per minute (spot); we use at most 70%
+    # ---- market-wide sources (public, no keys); remove a name from ext_sources to disable it
+    ext_sources: List[str] = field(default_factory=lambda: ["options", "hyperliquid", "premiums", "fng", "calendar"])
+    ext_retention_days: float = 30.0      # premiums / options / sentiment series, Hyperliquid events
+    options_currencies: List[str] = field(default_factory=lambda: ["BTC", "ETH"])   # Deribit
+    options_poll_s: float = 300.0
+    hl_coins: List[str] = field(default_factory=list)  # trade stream; empty = instrument bases + most traded
+    hl_auto_coins: int = 8
+    hl_big_trade_usd: float = 250_000.0   # merged taker order at least this large = large trade
+    hl_leaderboard_top: int = 100         # largest accounts tracked (0 = do not download the leaderboard)
+    hl_leaderboard_hours: float = 6.0
+    hl_track_max: int = 150               # wallets polled for positions (leaderboard + large-trade takers)
+    hl_poll_rps: float = 1.0              # clearinghouseState requests per second (weight 2 of 1200/min)
+    hl_mm_positions: int = 25             # more open positions = market maker / vault, excluded
+    hl_event_usd: float = 500_000.0       # position change at least this large = whale event
+    hl_whale_min_usd: float = 1_000_000.0 # positions shown in the whale lists
+    hl_near_liq_pct: float = 5.0          # "near liquidation" = mark within this % of the liquidation price
+    premium_coins: List[str] = field(default_factory=lambda: ["BTC", "ETH"])
+    premium_poll_s: float = 15.0
+    premium_backfill_hours: float = 24.0  # history from 1-minute candles at startup
+    fng_poll_s: float = 1800.0
+    calendar_poll_s: float = 3600.0       # the weekly export is rate limited (never below 600 s)
+    calendar_countries: List[str] = field(default_factory=lambda: ["USD"])
+    calendar_min_impact: str = "Medium"   # Low | Medium | High
+    deribit_rest: str = "https://www.deribit.com"
+    hl_rest: str = "https://api.hyperliquid.xyz"
+    hl_ws: str = "wss://api.hyperliquid.xyz/ws"
+    hl_stats: str = "https://stats-data.hyperliquid.xyz"
+    coinbase_rest: str = "https://api.exchange.coinbase.com"
+    upbit_rest: str = "https://api.upbit.com"
+    fng_url: str = "https://api.alternative.me/fng/"
+    calendar_url: str = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
     static_dir: Optional[str] = None
 
     def instrument_cfgs(self) -> List[InstrumentCfg]:

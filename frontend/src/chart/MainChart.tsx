@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { BigOrder, ChartData, Footprint, Heatmap, LiqMapData, LiveMsg, Profile, Wall, decodeF32, fmtCompact, fmtPrice, fmtSigned } from "../lib";
+import { BigOrder, ChartData, Footprint, Heatmap, LiqMapData, LiveMsg, OptionsData, Profile, Wall, decodeF32, fmtCompact, fmtPrice, fmtSigned } from "../lib";
 import { Settings } from "../state";
 import { AXIS_W, C, FONT, FONT_B, FONT_UI, HoverBus, TimeScale, drawCrosshairX, drawTimeGrid, drawYAxis, rgba, setupCanvas, visibleIdx } from "./engine";
 
@@ -25,6 +25,7 @@ interface Props {
   big: BigOrder[];
   walls: Wall[];
   liqmap: LiqMapData | null;
+  opt: OptionsData | null;
   settings: Settings;
   tick: string;
   onHover: (clientX: number, clientY: number, idx: number | null) => void;
@@ -212,6 +213,34 @@ export function MainChart(p: Props) {
         g.fillStyle = `rgba(226,163,54,${a.toFixed(3)})`;
         g.fillRect(x0, yc - hgt / 2, x1 - x0, hgt);
       }
+    }
+
+    // ---- option levels (Deribit): strikes with the largest call / put open interest and max pain.
+    // They are current levels, not history, so they span the whole plot; labels sit at the right edge.
+    const ol = P.settings.showOptLevels && P.opt && P.opt.available ? P.opt.levels : undefined;
+    if (ol) {
+      let omax = 0;
+      for (const l of [...ol.calls, ...ol.puts]) omax = Math.max(omax, l.oi);
+      const used: number[] = [];
+      const label = (py: number, txt: string, col: string) => {
+        if (used.some((u) => Math.abs(u - py) < 12)) return;    // avoid overlapping labels
+        used.push(py);
+        g.font = FONT_UI; g.textAlign = "right"; g.textBaseline = "middle";
+        const w = g.measureText(txt).width + 8;
+        g.fillStyle = "rgba(7,9,12,0.75)"; g.fillRect(plotW - w - 4, py - 7, w, 14);
+        g.fillStyle = col; g.fillText(txt, plotW - 8, py);
+      };
+      const line = (k: number, col: string, a: number, wdt: number, dash: number[], txt: string) => {
+        const py = Math.round(y(k)) + 0.5;
+        if (py < top + 2 || py > bot - 2) return;
+        g.save(); g.strokeStyle = rgba(col, a); g.lineWidth = wdt; g.setLineDash(dash);
+        g.beginPath(); g.moveTo(0, py); g.lineTo(plotW, py); g.stroke(); g.restore();
+        label(py, txt, rgba(col, Math.max(0.75, a)));
+      };
+      const cur = P.opt!.currency;
+      if (ol.max_pain !== null) line(ol.max_pain, C.accent, 0.9, 1.2, [6, 4], `max pain ${fmtPrice(ol.max_pain, "1")} · ${ol.max_pain_expiry ?? ""}`);
+      for (const l of ol.calls) { const k = Math.sqrt(l.oi / (omax || 1)); line(l.k, C.up, 0.25 + 0.55 * k, 1, [2, 3], `C ${fmtPrice(l.k, "1")} · ${fmtCompact(l.oi)} ${cur}`); }
+      for (const l of ol.puts) { const k = Math.sqrt(l.oi / (omax || 1)); line(l.k, C.down, 0.25 + 0.55 * k, 1, [2, 3], `P ${fmtPrice(l.k, "1")} · ${fmtCompact(l.oi)} ${cur}`); }
     }
 
     // ---- walls: large resting orders drawn from appearance to end
@@ -414,8 +443,21 @@ export function MainChart(p: Props) {
       g.fillStyle = C.text; g.font = FONT; g.textAlign = "left"; g.textBaseline = "middle";
       g.fillText(fmtPrice(price, P.tick), plotW + 6, py);
     }
+    // legend for option levels (bottom left; above the liquidation map legend when both are shown)
+    const liqLegend = P.settings.showLiqMap && P.liqmap && P.liqmap.available && P.liqmap.streaks && P.liqmap.streaks.length;
+    if (ol && P.opt) {
+      const ly = liqLegend ? bot - 22 : bot - 4;
+      g.font = FONT_UI; g.textAlign = "left"; g.textBaseline = "bottom";
+      g.fillStyle = "rgba(7,9,12,0.7)"; g.fillRect(4, ly - 14, 470, 16);
+      g.setLineDash([2, 3]); g.lineWidth = 1.5;
+      g.strokeStyle = C.up; g.beginPath(); g.moveTo(8, ly - 6); g.lineTo(22, ly - 6); g.stroke();
+      g.strokeStyle = C.down; g.beginPath(); g.moveTo(26, ly - 6); g.lineTo(40, ly - 6); g.stroke();
+      g.setLineDash([6, 4]); g.strokeStyle = C.accent; g.beginPath(); g.moveTo(44, ly - 6); g.lineTo(62, ly - 6); g.stroke(); g.setLineDash([]);
+      g.fillStyle = C.muted;
+      g.fillText(`Опционы ${P.opt.demo ? "DEMO" : "Deribit"} ${P.opt.currency}: топ OI коллов / путов до ${ol.days} дн., max pain; цены в USD`, 68, ly);
+    }
     // legend for the liquidation map estimate (bottom left, above the time axis)
-    if (P.settings.showLiqMap && P.liqmap && P.liqmap.available && P.liqmap.streaks && P.liqmap.streaks.length) {
+    if (liqLegend && P.liqmap && P.liqmap.streaks) {
       g.font = FONT_UI; g.textAlign = "left"; g.textBaseline = "bottom";
       const grd = g.createLinearGradient(8, 0, 88, 0);
       grd.addColorStop(0, "rgba(226,163,54,0.08)"); grd.addColorStop(1, "rgba(226,163,54,0.6)");

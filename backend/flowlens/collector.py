@@ -23,6 +23,7 @@ from .models import DerivState, Instrument, Trade
 from .pipeline import MIN_MS, Pipeline, minute_of
 from .liqfeed import LiqFeeds, MarketLiq
 from .recorder import Recorder
+from .sources import ExtSources
 from .storage import Storage
 from .sync import BinanceFuturesSync, BinanceSpotSync, BybitSync
 
@@ -303,6 +304,7 @@ class Collector:
         self.flush_ms_hist: Deque[float] = deque(maxlen=120)
         self.market_liq = MarketLiq()
         self.liq_feeds: Optional[LiqFeeds] = None
+        self.ext: Optional[ExtSources] = None
 
     @property
     def liq_sources(self) -> List[str]:
@@ -327,6 +329,8 @@ class Collector:
                 self.storage.db.execute("DELETE FROM liq_market_1m WHERE exchange='demo'")
             self.liq_feeds = LiqFeeds(self.cfg, self.session, self.rest, self.market_liq)
             await self.liq_feeds.start()
+        self.ext = ExtSources(self.cfg, self.storage, self.session, self)
+        await self.ext.start()
         self.tasks.append(asyncio.ensure_future(self._tick_loop()))
         self.tasks.append(asyncio.ensure_future(self._flush_loop()))
         self.tasks.append(asyncio.ensure_future(self._purge_loop()))
@@ -335,6 +339,8 @@ class Collector:
         if self.liq_feeds:
             self.liq_feeds.stop()
             self.flush_market_liq()
+        if self.ext:
+            self.ext.stop()
         for rt in self.runtimes.values():
             rt.stop()
             if rt.pipeline:
@@ -378,6 +384,11 @@ class Collector:
                 self.flush_market_liq()
             except Exception as e:  # pragma: no cover
                 log.warning("market liquidations flush failed: %s", e)
+            if self.ext is not None:
+                try:
+                    self.ext.flush()
+                except Exception as e:  # pragma: no cover
+                    log.warning("market sources flush failed: %s", e)
             self.flush_ms_hist.append((time.perf_counter() - t0) * 1000)
 
     def flush_market_liq(self) -> None:
@@ -424,6 +435,7 @@ class Collector:
             try:
                 self.storage.purge(self.cfg.retention_days)
                 self.storage.purge_market_liq(self.cfg.liq_retention_days)
+                self.storage.purge_ext(self.cfg.ext_retention_days)
             except Exception as e:  # pragma: no cover
                 log.warning("purge failed: %s", e)
 
@@ -447,4 +459,5 @@ class Collector:
                      for k, c in self._rest.items()},
             "instruments": {k: rt.live_status() for k, rt in self.runtimes.items()},
             "liquidation_feeds": self.liq_feeds.status() if self.liq_feeds else {},
+            "market_sources": self.ext.status() if self.ext else {},
         }

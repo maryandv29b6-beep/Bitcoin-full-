@@ -141,6 +141,20 @@ export function buildPanel(kind: PanelCfg["kind"], opts: Record<string, any>, d:
         { type: "hist", values: I.deriv.liq_long.map((v) => (v === null ? null : -v)), color: rgba(C.ask, 0.8), label: "long ликв." }],
         zero: true, unit: flowUnit, fmt: (v) => fmtCompact(v),
         message: d.source.exchange === "binance" ? "Binance forceOrder: не более 1 ликвидации в секунду на символ — поток неполный" : undefined };
+    case "premium": {
+      const E = I.ext || {};
+      const which = opts.which || "both";
+      const series: Series[] = [];
+      if (which !== "kr" && E.prem_cb) series.push({ type: "line", values: E.prem_cb, color: C.l025, label: "Coinbase" });
+      if (which !== "cb" && E.prem_kr) series.push({ type: "line", values: E.prem_kr, color: C.l1, label: "Корея (Upbit)" });
+      return { series, zero: true, unit: "%", fmt: (v) => fmtNum(v, 3),
+        message: !series.length ? `Премии считаются для BTC и ETH (настройка premium_coins); для ${unitB} данных нет` : undefined };
+    }
+    case "dvol": {
+      const E = I.ext || {};
+      if (!E.dvol) return { series: [], unit: "%", fmt: (v) => fmtNum(v, 1), message: `DVOL публикуется Deribit для BTC и ETH; для ${unitB} нет` };
+      return { series: [{ type: "step", values: E.dvol, color: C.accent, label: "DVOL" }], unit: "%", fmt: (v) => fmtNum(v, 1) };
+    }
   }
   return { series: [], unit: "", fmt: String };
 }

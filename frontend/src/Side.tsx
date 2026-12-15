@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { BigOrder, EXCHANGE_LABEL, Instrument, LiqMapData, LiqMarket, MARKET_LABEL, Wall, ago, fmtCompact, fmtNum, fmtPrice, hhmm } from "./lib";
 import { PANEL_INFO, PanelCfg, Settings, UNAVAILABLE } from "./state";
+import { OptionsTab, SummaryTab, WhalesTab } from "./Ext";
 
 interface Props {
   instruments: Instrument[];
@@ -17,11 +18,16 @@ interface Props {
   auto: { big: number; wall: number };
   liqMarket: LiqMarket | null;
   liqMap: LiqMapData | null;
+  base: string;
 }
+
+type Tab = "inst" | "ev" | "mkt" | "opt" | "whales" | "sum" | "ind";
+const TAB_TITLES: [Tab, string][] = [["inst", "Инструменты"], ["ev", "События"], ["mkt", "Ликвидации"], ["opt", "Опционы"],
+  ["whales", "Киты"], ["sum", "Сводка"], ["ind", "Индикаторы"]];
 
 export function RightColumn(p: Props) {
   const [q, setQ] = useState("");
-  const [tab, setTab] = useState<"inst" | "ev" | "mkt" | "ind">("inst");
+  const [tab, setTab] = useState<Tab>("inst");
   const groups = useMemo(() => {
     const m = new Map<string, Instrument[]>();
     for (const i of p.instruments) {
@@ -55,14 +61,18 @@ export function RightColumn(p: Props) {
 
   return (
     <aside className="right">
-      <div className="seg">
-        <button aria-pressed={tab === "inst"} onClick={() => setTab("inst")}>Инструменты</button>
-        <button aria-pressed={tab === "ev"} onClick={() => setTab("ev")}>События</button>
-        <button aria-pressed={tab === "mkt"} onClick={() => setTab("mkt")}>Рынок</button>
-        <button aria-pressed={tab === "ind"} onClick={() => setTab("ind")}>Индикаторы</button>
+      <div className="seg rtabs" role="tablist">
+        {TAB_TITLES.map(([id, title]) => (
+          <button key={id} role="tab" aria-selected={tab === id} aria-pressed={tab === id} onClick={() => setTab(id)}>{title}</button>))}
       </div>
       {tab === "mkt" ? (
         <Market lm={p.liqMarket} map={p.liqMap} tick={p.tick} />
+      ) : tab === "opt" ? (
+        <OptionsTab base={p.base} />
+      ) : tab === "whales" ? (
+        <WhalesTab base={p.base} />
+      ) : tab === "sum" ? (
+        <SummaryTab inst={p.settings.inst} base={p.base} />
       ) : tab === "ev" ? (
         <Events big={p.big} walls={p.walls} activeWalls={p.activeWalls} settings={{ ...p.settings, bigMin: p.auto.big, wallMin: p.auto.wall }} tick={p.tick} quote={p.quote} />
       ) : tab === "inst" ? (
@@ -117,6 +127,8 @@ function IndicatorManager({ settings, update, isPerp, auto }: { settings: Settin
         <span>Стакан сейчас<small>текущая глубина у шкалы цены</small></span></label>
       <label className="ind-row"><input type="checkbox" checked={settings.showLiqMap} onChange={(e) => update({ showLiqMap: e.target.checked })} />
         <span>Карта ликвидаций (оценка)<small>модель по росту открытого интереса и плечам, не реальные позиции</small></span></label>
+      <label className="ind-row"><input type="checkbox" checked={settings.showOptLevels} onChange={(e) => update({ showOptLevels: e.target.checked })} />
+        <span>Опционные уровни Deribit<small>страйки с наибольшим OI коллов и путов, max pain ближайшей пятничной экспирации; BTC и ETH</small></span></label>
       <div className="group">Панели (порядок, настройки, удаление)</div>
       {panels.map((pc, i) => {
         const info = PANEL_INFO[pc.kind];
@@ -163,7 +175,9 @@ function IndicatorManager({ settings, update, isPerp, auto }: { settings: Settin
                     <option value="volume">Объём</option><option value="delta">Дельта объёма</option><option value="buysell">Покупки/продажи</option>
                     <option value="trades">Сделки</option><option value="tdelta">Дельта сделок</option></select></label>
                   <label className="check"><input type="checkbox" checked={!!pc.opts.cumulative} onChange={(e) => set(i, { opts: { ...pc.opts, cumulative: e.target.checked } })} />Накопительно (CVD)</label></>)}
-                {["oi", "funding", "liq", "vdelta", "obdelta", "rsi", "macd", "cvd", "anomaly", "dominance", "dynamics"].includes(pc.kind) && (
+                {pc.kind === "premium" && <label>Показывать<select value={pc.opts.which || "both"} onChange={(e) => set(i, { opts: { ...pc.opts, which: e.target.value } })}>
+                  <option value="both">Coinbase и Корея</option><option value="cb">только Coinbase</option><option value="kr">только Корея</option></select></label>}
+                {["oi", "funding", "liq", "vdelta", "obdelta", "rsi", "macd", "cvd", "anomaly", "dominance", "dynamics", "premium", "dvol"].includes(pc.kind) && (
                   <label>Высота, px<input type="number" min={60} max={600} value={pc.height} onChange={(e) => set(i, { height: Number(e.target.value) })} /></label>)}
               </div>
             )}

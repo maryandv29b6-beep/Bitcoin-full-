@@ -18,6 +18,7 @@ from typing import Any, Deque, Dict, List, Optional
 
 from aiohttp import web
 
+from .mockext import ExtMock
 from .simulator import MarketSim
 
 PRICES = {"BTCUSDT": 77000.0, "ETHUSDT": 2300.0, "SOLUSDT": 180.0, "BNBUSDT": 650.0, "XRPUSDT": 2.4,
@@ -47,6 +48,7 @@ class MockExchange:
         self.weight = 0
         self.sent = 0
         self.task: Optional[asyncio.Task] = None
+        self.ext = ExtMock(self)
 
     # ---- simulation loop -----------------------------------------------------
     async def loop(self) -> None:
@@ -339,13 +341,17 @@ class MockExchange:
         r.add_get("/v5/market/funding/history", self.bybit_empty)
         r.add_post("/admin/fault", self.fault)
         r.add_get("/admin/stats", self.stats)
+        self.ext.routes(r)
 
         async def start(app):
             self.task = asyncio.ensure_future(self.loop())
+            self.ext.task = asyncio.ensure_future(self.ext.hl_loop())
 
         async def stop(app):
             if self.task:
                 self.task.cancel()
+            if self.ext.task:
+                self.ext.task.cancel()
 
         app.on_startup.append(start)
         app.on_cleanup.append(stop)

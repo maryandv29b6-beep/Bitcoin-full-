@@ -12,5 +12,12 @@
   "kline_backfill_days": 3,
   "retention_days": 14,
   "record_raw": false,
-  "raw_retention_hours": 6
+  "raw_retention_hours": 6,
+  "ext_sources": ["options", "hyperliquid", "premiums", "fng", "calendar"],
+  "options_currencies": ["BTC", "ETH"],
+  "premium_coins": ["BTC", "ETH"],
+  "hl_big_trade_usd": 250000,
+  "hl_whale_min_usd": 1000000,
+  "calendar_countries": ["USD"],
+  "calendar_min_impact": "Medium"
 }

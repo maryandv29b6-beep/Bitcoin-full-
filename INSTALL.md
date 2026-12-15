@@ -15,7 +15,7 @@ FlowLens/
   config/flowlens.config.example.json   образец настроек
   backend/              сервер на Python: сбор данных, хранение, API
     flowlens/static/    уже собранный веб-интерфейс (Node.js не нужен)
-    tests/              46 автотестов
+    tests/              72 автотеста
     tools/              нагрузочный тест, выгрузка статичного снимка
   frontend/             исходники интерфейса (React + TypeScript)
   docs/                 формулы, архитектура, результаты нагрузки, скриншоты
@@ -29,7 +29,12 @@ FlowLens/
 * Исходящий доступ к публичным API (ключи не нужны):
   `api.binance.com`, `stream.binance.com:9443`, `fapi.binance.com`,
   `fstream.binance.com`, `api.bybit.com`, `stream.bybit.com`, `www.okx.com`,
-  `ws.okx.com` (OKX — только для ликвидаций по рынку).
+  `ws.okx.com` (OKX — для ликвидаций по рынку и запасной опорной цены).
+* Для рыночного контекста (можно выключить, раздел 6):
+  `www.deribit.com` (опционы), `api.hyperliquid.xyz` (REST и WebSocket `/ws`),
+  `stats-data.hyperliquid.xyz` (leaderboard, ~40 МБ раз в 6 часов),
+  `api.exchange.coinbase.com`, `api.upbit.com` (премии), `api.alternative.me`
+  (индекс страха и жадности), `nfs.faireconomy.media` (календарь).
 * Диск: ~8 МБ в сутки на инструмент. По умолчанию 5 инструментов и
   14 дней хранения, это около 0.6 ГБ.
 * Память ~100 МБ, нагрузка на CPU — единицы процентов одного ядра.
@@ -91,6 +96,16 @@ run.bat                 (Windows)
       funding в панели «Funding»;
 * [ ] Bybit: работают полосы 0.25 %; 1 % обычно пустой, потому что Bybit
       отдаёт только верхние 200 (спот) / 500 (фьючерс) уровней.
+* [ ] в `/api/health` → `market_sources` у `options`, `premiums`, `fng`,
+      `hl_positions`, `hl_leaderboard` статус `LIVE`; у `hl_trades` — `LIVE`
+      через 10–30 секунд (поток сделок Hyperliquid по WebSocket в среде
+      разработки проверить не удалось, только на эмуляторе);
+* [ ] вкладка «Опционы»: DVOL и ATM IV близки (обычно в пределах нескольких
+      пунктов); «Киты»: через 2–3 минуты есть кошельки и позиции;
+      «Сводка»: премии, индекс и календарь;
+* [ ] `calendar` может быть `ERROR` с кодом 429 — экспорт календаря
+      ограничивает частоту запросов; повтор через 15 минут, после первой
+      удачной загрузки копия хранится в базе.
 
 Если что-то не так — пришлите вывод `/api/health` и окно консоли.
 
@@ -125,6 +140,9 @@ cp config/flowlens.config.example.json config/flowlens.config.json
   `FLOWLENS_PORT=8080`, `FLOWLENS_RETENTION_DAYS=30`.
 * База: `backend/data/flowlens.db` (SQLite). Для резервной копии
   остановите сервер и скопируйте файл.
+* Рыночные источники: `"ext_sources": ["options", "hyperliquid", "premiums",
+  "fng", "calendar"]` — уберите ненужные или задайте `[]`. Остальные параметры
+  (пороги китов, монеты, страны календаря) — в README, раздел «Конфигурация».
 
 ## 7. Docker
 
@@ -186,13 +204,15 @@ Desktop с `docker compose up -d`.
 | `address already in use` | Порт 8000 занят: `FLOWLENS_PORT=8010` |
 | Время на графике «сдвинуто» | Интерфейс показывает местное время браузера, в базе всё в UTC |
 | Нет дельты у истории Bybit | Так и есть: в свечах Bybit нет разбивки покупок/продаж, дельта копится с момента запуска |
+| «Киты»: `сделки (WS)` в ERROR | Сеть не пропускает WebSocket к `api.hyperliquid.xyz`. Позиции и leaderboard работают по REST и без него |
+| Премии: опорная цена «OKX» | Binance недоступен из вашей сети (451/403), используется запасной источник. Это нормально |
 
 ## 11. Для разработчика
 
 ```bash
 cd backend
 pip install -r requirements-dev.txt
-python -m pytest -q                  # 46 тестов, ~20 с
+python -m pytest -q                  # 72 теста, ~20 с
 python tools/loadtest.py --symbols 10 --seconds 120
 
 cd ../frontend                       # только если правите интерфейс; Node.js 18+

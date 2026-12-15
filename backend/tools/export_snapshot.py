@@ -60,6 +60,16 @@ def main() -> None:
     put(out, "alerts_log.json", {"log": []})
     put(out, "telegram.json", {"enabled": False, "chat_id": "", "token_set": False, "token_hint": ""})
     sizes["liquidations"] = put(out, "liquidations.json", get(a.server, "/api/liquidations", hours=48))
+    # market-wide sources: options (each currency, default view and every expiry), whales, overview
+    sizes["whales"] = put(out, "whales.json", get(a.server, "/api/whales"))
+    sizes["overview"] = put(out, "overview.json", get(a.server, "/api/overview"))
+    first = get(a.server, "/api/options")
+    for cur in first.get("currencies") or []:
+        o = get(a.server, "/api/options", currency=cur)
+        sizes[f"options {cur}"] = put(out, f"options/{slug(cur)}.json", o)
+        for e in o.get("expiries") or []:
+            sizes[f"options {cur} {e['expiry']}"] = put(out, f"options/{slug(cur)}_{slug(e['expiry'])}.json",
+                                                         get(a.server, "/api/options", currency=cur, expiry=e["expiry"]))
     pj = json.dumps(params)
     for it in inst["instruments"]:
         if not it["ready"]:
@@ -86,6 +96,7 @@ def main() -> None:
         sizes[f"walls {key}"] = put(out, f"walls/{slug(key)}.json", get(a.server, "/api/walls", inst=key, **{"from": start}))
         sizes[f"context {key}"] = put(out, f"context/{slug(key)}.json", get(a.server, "/api/context", inst=key))
         sizes[f"liqmap {key}"] = put(out, f"liqmap/{slug(key)}.json", get(a.server, "/api/liqmap", inst=key))
+        sizes[f"depthagg {key}"] = put(out, f"depthagg/{slug(key)}.json", get(a.server, "/api/depth-agg", inst=key))
     total = sum(sizes.values())
     big = sorted(sizes.items(), key=lambda kv: -kv[1])[:5]
     print(json.dumps({"files": len(sizes) + 3, "total_mb": round(total / 1e6, 2),

@@ -27,8 +27,8 @@ from .screener import Screener, sample_metrics
 from .series import (BASE_MS, DEFAULT_PARAMS, TF_MS, aggregate_candles, aggregate_deriv, aggregate_depth,
                      clean, compute_indicators, grid)
 from . import liqmap
-from .storage import (q_big_orders, q_candles, q_deriv, q_depth, q_first, q_footprint, q_heat, q_market_liq, q_quality,
-                      q_sizes, q_walls)
+from .storage import (q_big_orders, q_candles, q_deriv, q_depth, q_ext, q_first, q_footprint, q_heat, q_hl_events,
+                      q_hl_trade_sums, q_hl_trades, q_market_liq, q_quality, q_sizes, q_walls)
 
 log = logging.getLogger("flowlens.api")
 
@@ -118,6 +118,7 @@ class Api:
         now = int(time.time() * 1000)
         live_index = len(times) - 1 if times and times[-1] <= now < times[-1] + tf else None
         indic = compute_indicators(c, d, dv, tf, p, live_index)
+        indic["ext"] = await self._ext_aligned(rt.inst.base, times, tf, w0, t1)
         # trim to the requested view
         k0 = next((i for i, t in enumerate(times) if t >= t0 - t0 % tf), len(times))
 
@@ -137,6 +138,29 @@ class Api:
         out_i["anomaly"]["peaks"] = peaks
         return {"t": times[k0:], "candles": out_c, "depth": out_d, "indicators": out_i,
                 "live_index": (live_index - k0) if live_index is not None and live_index >= k0 else None}
+
+    async def _ext_aligned(self, base: str, times: List[int], tf: int, t0: int, t1: int) -> Dict[str, Any]:
+        """Market-wide series of the base asset on the chart grid (last value of each bucket)."""
+        ext = self.c.ext
+        out: Dict[str, Any] = {}
+        b = (base or "").upper()
+        if ext is None or not times:
+            return out
+        keys = []
+        if ext.premiums is not None and b in ext.premiums.coins:
+            keys += [("prem_cb", f"prem.cb.{b}"), ("prem_kr", f"prem.kr.{b}")]
+        if ext.options is not None and b in ext.options.currencies:
+            keys += [("dvol", f"opt.dvol.{b}")]
+        idx = {t: i for i, t in enumerate(times)}
+        for name, key in keys:
+            arr: List[Optional[float]] = [None] * len(times)
+            for t, v in await self.storage.run(q_ext, ext.k(key), t0, t1):
+                i = idx.get(t - t % tf)
+                if i is not None:
+                    arr[i] = v
+            if any(v is not None for v in arr):
+                out[name] = arr
+        return out
 
     # ---- routes ----------------------------------------------------------------
     async def meta(self, request: web.Request) -> web.Response:
@@ -448,8 +472,9 @@ class Api:
                                        "24h": {"long": liq["24h"][0], "short": liq["24h"][1]},
                                        "sources": liq_sources,
                                        "note": "только собираемые фьючерсы; Binance отдаёт не все ликвидации"},
+                      "ext": self.c.ext.context(base) if self.c.ext else None,
                       "units": {"funding": "fraction per funding period", "basis": "% of spot", "oi": base,
-                                "liquidations": rt.inst.quote}})
+                                "liquidations": rt.inst.quote, "premiums": "%", "dvol": "annualised vol, %"}})
 
     async def liquidations(self, request: web.Request) -> web.Response:
         """Market-wide liquidations (all symbols) from the configured exchanges."""
@@ -536,6 +561,121 @@ class Api:
         return jresp({"available": True, "estimate": True, "source": perp.inst.key, "price": price, "time": now,
                       "history_from": oi_pts[0][0], "oi_points": len(oi_pts), "assumptions": assumptions,
                       "units": {"notional": perp.inst.quote, "price": perp.inst.quote}, **summ})
+
+    # ---- market-wide sources ---------------------------------------------------------------
+    def _ext_off(self, name: str) -> Optional[web.Response]:
+        ext = self.c.ext
+        if ext is None or getattr(ext, name) is None:
+            return jresp({"available": False, "reason": "источник выключен в настройках (ext_sources)", "demo": self.c.cfg.demo})
+        return None
+
+    async def options_route(self, request: web.Request) -> web.Response:
+        off = self._ext_off("options")
+        if off:
+            return off
+        src = self.c.ext.options
+        cur = (request.query.get("currency") or (src.currencies[0] if src.currencies else "BTC")).upper()
+        st = self.c.ext.states["options"].as_dict()
+        v = src.view(cur, request.query.get("expiry") or None)
+        if v is None:
+            return jresp({"available": False, "currency": cur, "currencies": src.currencies, "status": st,
+                          "reason": st["last_error"] or "данные ещё не получены", "demo": self.c.cfg.demo})
+        return jresp({"available": True, "currencies": src.currencies, "status": st, "demo": self.c.cfg.demo,
+                      "source": "demo" if self.c.cfg.demo else "deribit", **v,
+                      "units": {"oi": f"{cur} (contracts)", "usd": "USD = OI x index price", "iv": "% annualised",
+                                "rr25": "vol points", "price": "USD"},
+                      "definitions": {"pc_oi": "put OI / call OI", "pc_vol": "put 24h volume / call 24h volume (USD)",
+                                      "max_pain": "strike minimising the payout to option holders at expiry",
+                                      "atm_iv": "mark IV interpolated at the forward",
+                                      "rr25": "IV of the 25-delta call minus IV of the 25-delta put (Black-76 delta)",
+                                      "bf25": "average of the 25-delta IVs minus ATM IV",
+                                      "x_30d": "constant 30-day maturity: total variance (IV) or linear (RR, BF) between expiries"}})
+
+    async def whales_route(self, request: web.Request) -> web.Response:
+        off = self._ext_off("hl")
+        if off:
+            return off
+        ext, cfg = self.c.ext, self.c.cfg
+        hl = ext.hl
+        coin = (request.query.get("coin") or "").upper() or None
+        try:
+            min_usd = float(request.query.get("min") or cfg.hl_big_trade_usd)
+        except ValueError:
+            min_usd = float(cfg.hl_big_trade_usd)
+        hours = max(1, min(168, int(request.query.get("hours") or 24)))
+        now = int(time.time() * 1000)
+        t0 = now - hours * 3600_000
+        trades = await self.storage.run(q_hl_trades, ext.src, t0, now + 60_000, min_usd, coin, 200)
+        sums = await self.storage.run(q_hl_trade_sums, ext.src, t0, now + 60_000, min_usd, coin)
+        events = await self.storage.run(q_hl_events, ext.src, t0, now + 60_000, coin, 100)
+        st = {k: ext.states[k].as_dict() for k in ("hl_trades", "hl_positions", "hl_leaderboard", "hl_meta") if k in ext.states}
+        return jresp({"available": True, "time": now, "hours": hours, "coin": coin, "min_usd": min_usd,
+                      "demo": cfg.demo, "source": ext.src, "status": st, **hl.view(coin),
+                      "trades": trades, "trade_sums": sums, "events": events,
+                      "params": {"big_trade_usd": cfg.hl_big_trade_usd, "whale_min_usd": cfg.hl_whale_min_usd,
+                                 "near_liq_pct": cfg.hl_near_liq_pct, "event_usd": cfg.hl_event_usd,
+                                 "mm_positions": cfg.hl_mm_positions, "poll_rps": cfg.hl_poll_rps},
+                      "notes": ["Крупная сделка: заявка тейкера, собранная из исполнений с одним временем и кошельком.",
+                                "Позиции: крупнейшие счета leaderboard и тейкеры крупных сделок; опрос по кругу.",
+                                "События позиций обнаруживаются при опросе: время — момент обнаружения.",
+                                f"Счета с более чем {cfg.hl_mm_positions} позициями считаются маркет-мейкерами и исключены."]})
+
+    async def overview_route(self, request: web.Request) -> web.Response:
+        ext = self.c.ext
+        now = int(time.time() * 1000)
+        if ext is None:
+            return jresp({"time": now, "available": False})
+        out: Dict[str, Any] = {"time": now, "available": True, "demo": self.c.cfg.demo, "status": ext.status()}
+        if ext.premiums is not None:
+            series: Dict[str, List[List[float]]] = {}
+            for c in ext.premiums.coins:
+                for name in ("cb", "cbadj", "kr"):
+                    rows = await self.storage.run(q_ext, ext.k(f"prem.{name}.{c}"), now - 24 * 3600_000, now + 60_000)
+                    b: Dict[int, float] = {}
+                    for t, v in rows:                     # 5-minute closes for sparklines
+                        b[t - t % 300_000] = v
+                    series[f"{name}.{c}"] = [[t, v] for t, v in sorted(b.items())]
+            out["premiums"] = {"coins": ext.premiums.coins, "current": ext.premiums.current, "series": series,
+                               "ref": ext.premiums.ref_name}
+        if ext.fng is not None:
+            out["fng"] = ext.fng.view()
+        if ext.calendar is not None:
+            out["calendar"] = ext.calendar.view(now)
+        return jresp(out)
+
+    async def depth_agg(self, request: web.Request) -> web.Response:
+        """Current book depth around mid by exchange and market for the base asset of an instrument."""
+        rt = self._rt(request)
+        base = rt.inst.base
+        bands = [r * 100 for r in rt.pipeline.bands] if rt.pipeline else []
+        rows = []
+        for r in self.c.runtimes.values():
+            if r.inst.base != base or r.pipeline is None:
+                continue
+            s = r.pipeline.last_sample
+            st = r.status()
+            if s is None or st not in ("LIVE", "DEMO"):
+                rows.append({"key": r.inst.key, "exchange": r.inst.exchange, "market": r.inst.market, "status": st,
+                             "available": False})
+                continue
+            rows.append({"key": r.inst.key, "exchange": r.inst.exchange, "market": r.inst.market, "status": st,
+                         "available": True, "mid": s.mid / SCALE, "spread_bps": (s.best_ask - s.best_bid) / s.mid * 1e4,
+                         "bids": [b[1] / NOTIONAL_SCALE for b in s.bids], "asks": [a[1] / NOTIONAL_SCALE for a in s.asks],
+                         "cov_bid": [b[2] for b in s.bids], "cov_ask": [a[2] for a in s.asks]})
+        totals = {}
+        for name, sel in (("all", lambda x: True), ("perp", lambda x: x["market"] == "perp"),
+                          ("spot", lambda x: x["market"] == "spot")):
+            rs = [x for x in rows if x["available"] and sel(x)]
+            if not rs:
+                continue
+            tb = [sum(x["bids"][k] for x in rs) for k in range(len(bands))]
+            ta = [sum(x["asks"][k] for x in rs) for k in range(len(bands))]
+            partial = [any(min(x["cov_bid"][k], x["cov_ask"][k]) < 0.9 for x in rs) for k in range(len(bands))]
+            totals[name] = {"bids": tb, "asks": ta, "partial": partial, "n": len(rs),
+                            "imbalance": [(b - a) / (b + a) if (b + a) > 0 else None for b, a in zip(tb, ta)]}
+        return jresp({"base": base, "time": int(time.time() * 1000), "bands_pct": bands, "rows": rows, "totals": totals,
+                      "units": "quote currency (USDT-like), cumulative from mid",
+                      "note": "только инструменты, которые собирает FlowLens; покрытие < 90 % — нижняя оценка"})
 
     async def screener_route(self, request: web.Request) -> web.Response:
         return jresp({"rows": await self.screener.rows(), "time": int(time.time() * 1000),
@@ -785,6 +925,10 @@ class Api:
         r.add_get("/api/context", self.context)
         r.add_get("/api/liquidations", self.liquidations)
         r.add_get("/api/liqmap", self.liqmap_route)
+        r.add_get("/api/options", self.options_route)
+        r.add_get("/api/whales", self.whales_route)
+        r.add_get("/api/overview", self.overview_route)
+        r.add_get("/api/depth-agg", self.depth_agg)
         r.add_get("/api/screener", self.screener_route)
         r.add_get("/api/health", self.health)
         r.add_get("/api/settings/{key}", self.get_setting)

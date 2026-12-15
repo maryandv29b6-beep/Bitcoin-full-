@@ -39,6 +39,7 @@ export interface ChartData {
     macd: { macd: Num[]; signal: Num[]; hist: Num[]; live?: { macd: Num; signal: Num; hist: Num } };
     deriv?: { oi: Num[]; oi_value: Num[]; oi_change: Num[]; funding: Num[]; next_funding: Num[]; mark: Num[];
       liq_long: Num[]; liq_short: Num[]; liq_long_n: Num[]; liq_short_n: Num[] };
+    ext?: { prem_cb?: Num[]; prem_kr?: Num[]; dvol?: Num[] };
   };
 }
 
@@ -101,6 +102,74 @@ export interface ContextData {
   base: string; quote: string; time: number; perps: ContextPerp[];
   spots: { key: string; exchange: string; price: Num }[];
   liquidations: { "1h": { long: number; short: number }; "24h": { long: number; short: number }; sources: string[]; note: string };
+  ext?: ExtContext | null;
+}
+
+// ---- market-wide sources (options, whales, premiums, sentiment, calendar) ------------------
+export interface SourceStatus {
+  status: string; last_ok: number | null; last_error: string | null; errors: [number, string][]; events: [number, string][];
+  note: string; interval_s: number; demo: boolean;
+}
+export interface CalEvent { t: number; title: string; country: string; impact: string; forecast: string | null; previous: string | null }
+export interface PremiumNow {
+  coin: string; t: number; ref: string; ref_px: Num; coinbase: Num; coinbase_adj: Num; korea: Num;
+  coinbase_px: Num; usdt_usd: Num; upbit_krw: Num; upbit_krw_usdt: Num;
+}
+export interface ExtContext {
+  demo: boolean; status: Record<string, string>;
+  premiums?: PremiumNow;
+  fng?: { t: number; value: number; class: string; d1: Num };
+  options?: { t: number; index: Num; pc_oi: Num; pc_vol: Num; dvol: Num; dvol_change_24h: Num; atm_iv_30d: Num; rr25_30d: Num;
+    bf25_30d: Num; max_pain: Num; max_pain_expiry: string | null };
+  whales?: { long_usd: number; short_usd: number; net_usd: number; n_long: number; n_short: number };
+  next_event?: CalEvent | null;
+}
+export interface OptExpiry {
+  expiry: string; t: number; dte: number; friday: boolean; forward: Num; calls_oi: number; puts_oi: number; calls_oi_usd: Num;
+  puts_oi_usd: Num; pc_oi: Num; calls_vol_usd: number; puts_vol_usd: number; pc_vol: Num; max_pain: Num; atm_iv: Num;
+  iv_c25: Num; iv_p25: Num; rr25: Num; bf25: Num;
+}
+export interface OptionsData {
+  available: boolean; reason?: string; demo: boolean; currency: string; currencies: string[]; status: SourceStatus; source?: string; t?: number;
+  dvol?: { value: number; t: number; change_24h: Num; series: [number, number][] } | null;
+  index?: Num; expiries?: OptExpiry[];
+  totals?: { calls_oi: number; puts_oi: number; calls_oi_usd: Num; puts_oi_usd: Num; pc_oi: Num; calls_vol_usd: number; puts_vol_usd: number; pc_vol: Num };
+  nearest_friday?: string | null; tenor30?: string | null; selected?: string | null;
+  strikes?: { k: number; c: number; p: number }[];
+  levels?: { days: number; calls: { k: number; oi: number }[]; puts: { k: number; oi: number }[]; max_pain: Num; max_pain_expiry: string | null };
+  headline?: { atm_iv_30d: Num; rr25_30d: Num; bf25_30d: Num };
+}
+export interface WhalePos {
+  address: string; coin: string; side: "long" | "short"; size: number; value: number; entry: Num; mark: Num; upnl: Num; lev: Num;
+  lev_type: string; liq_px: Num; liq_dist_pct: Num; account_value: Num; sources: string[]; polled: number;
+}
+export interface WhaleAgg {
+  coin: string; long_usd: number; short_usd: number; net_usd: number; n_long: number; n_short: number; upnl_long: number;
+  upnl_short: number; avg_entry_long: Num; avg_entry_short: Num; mark: Num;
+}
+export interface WhaleTrade { t: number; coin: string; side: "buy" | "sell"; price: number; qty: number; notional: number; fills: number; taker: string; maker: string | null; maker_share: Num }
+export interface WhaleEvent { t: number; address: string; coin: string; kind: string; side: "long" | "short"; size_before: number; size_after: number; notional: number; price: number; position_value: number }
+export interface WhalesData {
+  available: boolean; reason?: string; demo: boolean; time: number; hours: number; min_usd: number; source: string;
+  status: Record<string, SourceStatus>; coins: string[];
+  wallets: { tracked: number; polled: number; leaderboard: number; from_trades: number; excluded_mm: number; leaderboard_at: number | null };
+  aggregates: WhaleAgg[]; near_liq: WhalePos[]; top_positions: WhalePos[]; trades: WhaleTrade[]; events: WhaleEvent[];
+  trade_sums: Record<string, { notional: number; count: number }>;
+  params: { big_trade_usd: number; whale_min_usd: number; near_liq_pct: number; event_usd: number; mm_positions: number; poll_rps: number };
+  notes: string[];
+}
+export interface OverviewData {
+  time: number; available: boolean; demo: boolean; status: Record<string, SourceStatus>;
+  premiums?: { coins: string[]; current: Record<string, PremiumNow>; series: Record<string, [number, number][]>; ref: string | null };
+  fng?: { t: number; value: number; class: string; d1: Num; d7: Num; d30: Num; history: [number, number][]; demo: boolean } | null;
+  calendar?: { events: CalEvent[]; next: CalEvent | null; next_high: CalEvent | null; week_total: number; cached_at: number | null;
+    countries: string[]; min_impact: string; demo: boolean };
+}
+export interface DepthAgg {
+  base: string; time: number; bands_pct: number[]; note: string;
+  rows: { key: string; exchange: string; market: string; status: string; available: boolean; mid?: number; spread_bps?: number;
+    bids?: number[]; asks?: number[]; cov_bid?: number[]; cov_ask?: number[] }[];
+  totals: Record<string, { bids: number[]; asks: number[]; partial: boolean[]; n: number; imbalance: Num[] }>;
 }
 
 export const TF_MS: Record<string, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 };
@@ -128,6 +197,10 @@ function snapshotFile(path: string, p: Record<string, string | number | undefine
     case "/api/context": return `data/context/${inst}.json`;
     case "/api/liquidations": return "data/liquidations.json";
     case "/api/liqmap": return `data/liqmap/${inst}.json`;
+    case "/api/options": return `data/options/${slug(String(p.currency || "BTC"))}${p.expiry ? "_" + slug(String(p.expiry)) : ""}.json`;
+    case "/api/whales": return "data/whales.json";
+    case "/api/overview": return "data/overview.json";
+    case "/api/depth-agg": return `data/depthagg/${inst}.json`;
     case "/api/health": return "data/health.json";
     case "/api/alerts": return "data/alerts.json";
     case "/api/alerts/log": return "data/alerts_log.json";
@@ -180,6 +253,10 @@ export const api = {
   context: (inst: string) => getJSON<ContextData>("/api/context", { inst }),
   liquidations: (hours = 48) => getJSON<LiqMarket>("/api/liquidations", { hours }),
   liqmap: (inst: string) => getJSON<LiqMapData>("/api/liqmap", { inst }),
+  options: (currency: string, expiry?: string) => getJSON<OptionsData>("/api/options", { currency, expiry }),
+  whales: () => getJSON<WhalesData>("/api/whales"),
+  overview: () => getJSON<OverviewData>("/api/overview"),
+  depthAgg: (inst: string) => getJSON<DepthAgg>("/api/depth-agg", { inst }),
   health: () => getJSON<Record<string, unknown>>("/api/health"),
   getSetting: (key: string) => getJSON<{ value: unknown }>(`/api/settings/${key}`),
   putSetting: (key: string, value: unknown) => sendJSON("PUT", `/api/settings/${key}`, { value }),
@@ -302,4 +379,30 @@ export function decodeF32(b64: string): Float32Array {
 }
 
 export const MARKET_LABEL: Record<string, string> = { spot: "спот", perp: "бессрочный фьючерс" };
-export const EXCHANGE_LABEL: Record<string, string> = { binance: "Binance", bybit: "Bybit", demo: "DEMO" };
+export const EXCHANGE_LABEL: Record<string, string> = { binance: "Binance", bybit: "Bybit", demo: "DEMO", okx: "OKX", hyperliquid: "Hyperliquid" };
+
+export function fmtPct(v: Num | undefined, digits = 2, signed = true): string {
+  if (v === null || v === undefined || !isFinite(v)) return "—";
+  const s = signed ? (v > 0 ? "+" : v < 0 ? "−" : "") : v < 0 ? "−" : "";
+  return `${s}${fmtNum(Math.abs(v), digits)}%`;
+}
+
+/** "через 2 ч 14 мин" / "15 мин назад" */
+export function until(t: number, now = Date.now()): string {
+  const ms = t - now;
+  const a = Math.abs(ms);
+  const txt = a >= 86_400_000 ? `${Math.floor(a / 86_400_000)} д ${Math.round((a % 86_400_000) / 3_600_000)} ч`
+    : a >= 3_600_000 ? `${Math.floor(a / 3_600_000)} ч ${Math.round((a % 3_600_000) / 60_000)} мин` : `${Math.max(1, Math.round(a / 60_000))} мин`;
+  return ms >= 0 ? `через ${txt}` : `${txt} назад`;
+}
+
+export function shortAddr(a: string | null | undefined): string {
+  if (!a) return "—";
+  return a.length > 12 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
+}
+
+export function dayTime(t: number): string {
+  const d = new Date(t);
+  const wd = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"][d.getDay()];
+  return `${wd} ${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")} ${hhmm(t)}`;
+}

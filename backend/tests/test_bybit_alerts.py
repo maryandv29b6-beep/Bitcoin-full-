@@ -32,7 +32,7 @@ async def bybit_scenario(tmp_path):
     mr = web.AppRunner(mx.app())
     await mr.setup()
     await web.TCPSite(mr, "127.0.0.1", mport).start()
-    cfg = Config(db_path=str(tmp_path / "b.db"),
+    cfg = Config(ext_sources=[], db_path=str(tmp_path / "b.db"),
                  instruments=[{"exchange": "bybit", "market": "spot", "symbol": "BTCUSDT", "depth": 200},
                               {"exchange": "bybit", "market": "perp", "symbol": "BTCUSDT", "depth": 500}],
                  bybit_rest=f"http://127.0.0.1:{mport}", bybit_ws=f"ws://127.0.0.1:{mport}",

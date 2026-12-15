@@ -5,8 +5,8 @@ import { PanelCanvas, PanelModel, buildPanel, legendValues } from "./chart/Panel
 import { HoverBus, TimeScale } from "./chart/engine";
 import { Alerts, Screener, SettingsDrawer } from "./Pages";
 import { RightColumn } from "./Side";
-import { BASES, BigOrder, ChartData, ContextData, EXCHANGE_LABEL, LiqMapData, LiqMarket, Footprint, Instrument, Live, LiveMsg, MARKET_LABEL, Profile, RANGES, SNAPSHOT, TF_MS, Wall,
-  ago, api, dateTime, fmtCompact, fmtNum, fmtPrice, fmtSigned } from "./lib";
+import { BASES, BigOrder, ChartData, ContextData, EXCHANGE_LABEL, ExtContext, LiqMapData, LiqMarket, Footprint, Instrument, Live, LiveMsg, MARKET_LABEL, Num, OptionsData,
+  Profile, RANGES, SNAPSHOT, TF_MS, Wall, ago, api, dateTime, fmtCompact, fmtNum, fmtPct, fmtPrice, fmtSigned, until } from "./lib";
 import { PANEL_INFO, Settings, TABS, loadLocal, loadRemote, merge, save } from "./state";
 
 type View = "chart" | "screener" | "alerts";
@@ -45,6 +45,7 @@ export default function App() {
   const [ctx, setCtx] = useState<ContextData | null>(null);
   const [liqMarket, setLiqMarket] = useState<LiqMarket | null>(null);
   const [liqMap, setLiqMap] = useState<LiqMapData | null>(null);
+  const [opt, setOpt] = useState<OptionsData | null>(null);
   const bigRef = useRef<BigOrder[]>([]);
   bigRef.current = big;
   const [now, setNow] = useState(Date.now());
@@ -169,6 +170,17 @@ export default function App() {
     const id = SNAPSHOT ? 0 : window.setInterval(get, 60_000);
     return () => { stop = true; window.clearInterval(id); };
   }, [inst?.key, inst?.ready]);
+  // Deribit option levels for the chart overlay (BTC and ETH only; prices are USD)
+  const optBase = inst && (inst.base === "BTC" || inst.base === "ETH") && settings.showOptLevels ? inst.base : null;
+  useEffect(() => {
+    setOpt(null);
+    if (!optBase) return;
+    let stop = false;
+    const get = () => api.options(optBase).then((d) => { if (!stop) setOpt(d); }).catch(() => undefined);
+    get();
+    const id = SNAPSHOT ? 0 : window.setInterval(get, 60_000);
+    return () => { stop = true; window.clearInterval(id); };
+  }, [optBase]);
   // display thresholds: 0 means automatic (largest 20 % of the loaded orders, walls above the median size)
   const viewSettings = useMemo(() => {
     const q = (vals: number[], k: number) => { const v = [...vals].sort((a, b) => a - b); return v.length ? v[Math.floor(v.length * k)] : 0; };
@@ -425,7 +437,7 @@ export default function App() {
                   {!scale.follow && <span className="muted small">история · автопрокрутка выкл.</span>}
                 </div>
                 <MainChart scale={scale} hover={hover} data={data} version={version} heat={heat} fp={fp} profile={profile} live={live}
-                  big={big} walls={activeWalls.length ? [...walls, ...activeWalls] : walls} liqmap={liqMap}
+                  big={big} walls={activeWalls.length ? [...walls, ...activeWalls] : walls} liqmap={liqMap} opt={opt}
                   settings={viewSettings} tick={inst?.tickSize || "0.01"} onHover={onHover} yManual={yManual} setYManual={setYManual} />
                 <Minimap scale={scale} times={data?.t || []} closes={data?.candles.c || []} version={version} />
               </div>
@@ -481,7 +493,7 @@ export default function App() {
             {mobileRight && <button className="drawer-close mobile-only" onClick={() => setMobileRight(false)} aria-label="Закрыть">×</button>}
             <RightColumn instruments={instruments} statuses={statuses} settings={settings} update={update} openInst={openInst} isPerp={isPerp}
               big={big} walls={walls} activeWalls={activeWalls} tick={inst?.tickSize} quote={inst?.quote || ""}
-              auto={{ big: viewSettings.bigMin, wall: viewSettings.wallMin }} liqMarket={liqMarket} liqMap={liqMap} />
+              auto={{ big: viewSettings.bigMin, wall: viewSettings.wallMin }} liqMarket={liqMarket} liqMap={liqMap} base={inst?.base || ""} />
           </div>
         )}
       </div>
@@ -542,7 +554,29 @@ function ContextBar({ ctx }: { ctx: ContextData }) {
             {" · "}24ч <span className="dn">L {fmtCompact(liq["24h"].long)}</span> / <span className="up">S {fmtCompact(liq["24h"].short)}</span> {ctx.quote}</span>
         </>
       ) : <span className="muted">Нет собираемых фьючерсов на {ctx.base}: funding, basis, OI и ликвидации появятся, если добавить их в конфигурацию.</span>}
+      {ctx.ext && <ExtChips e={ctx.ext} base={ctx.base} />}
     </div>
+  );
+}
+
+/** Market-wide context from external sources: premiums, options, Hyperliquid whales, sentiment, next event. */
+function ExtChips({ e, base }: { e: ExtContext; base: string }) {
+  const sg = (v: Num | undefined) => (v === null || v === undefined ? "" : v >= 0 ? "up" : "dn");
+  const p = e.premiums, o = e.options, w = e.whales, f = e.fng, n = e.next_event;
+  if (!p && !o && !w && !f && !n) return null;
+  return (
+    <>
+      {e.demo && <span className="demo-chip" title="Внешние источники в режиме DEMO: синтетические данные">DEMO</span>}
+      {p && <span title={`Coinbase ${base}-USD к ${p.ref} ${base}-USDT: ${fmtPct(p.coinbase, 3)}; с поправкой на USDT-USD: ${fmtPct(p.coinbase_adj, 3)}. Корея: Upbit KRW-${base} через KRW-USDT: ${fmtPct(p.korea, 2)}`}>
+        <span className="k">Премии</span> Coinbase <span className={sg(p.coinbase)}>{fmtPct(p.coinbase, 3)}</span> · Корея <span className={sg(p.korea)}>{fmtPct(p.korea, 2)}</span></span>}
+      {o && <span title={`Deribit ${base}: DVOL ${fmtNum(o.dvol, 1)} (24 ч ${fmtNum(o.dvol_change_24h, 1)}), ATM IV 30д ${fmtNum(o.atm_iv_30d, 1)}%, RR25 30д ${fmtNum(o.rr25_30d, 2)}, BF25 30д ${fmtNum(o.bf25_30d, 2)}, P/C по OI ${fmtNum(o.pc_oi, 2)}, по объёму ${fmtNum(o.pc_vol, 2)}; max pain ${o.max_pain_expiry ?? ""}`}>
+        <span className="k">Опционы</span> DVOL {fmtNum(o.dvol, 1)} · P/C {fmtNum(o.pc_oi, 2)} · RR25 <span className={sg(o.rr25_30d)}>{fmtNum(o.rr25_30d, 1)}</span> · max pain {fmtPrice(o.max_pain, "1")}</span>}
+      {w && <span title={`Hyperliquid, только отслеживаемые кошельки (не весь рынок): лонги ${fmtCompact(w.long_usd)} $, шорты ${fmtCompact(w.short_usd)} $`}>
+        <span className="k">Киты HL</span> нетто <span className={sg(w.net_usd)}>{fmtCompact(w.net_usd)} $</span> <span className="muted">{w.n_long}L/{w.n_short}S</span></span>}
+      {f && <span title={`alternative.me, раз в сутки; вчера ${f.d1 ?? "—"}`}><span className="k">Страх/жадность</span> {f.value} <span className="muted">{f.class}</span></span>}
+      {n && <span title={`${n.country} · важность ${n.impact} · прогноз ${n.forecast ?? "—"} / предыдущее ${n.previous ?? "—"}`}>
+        <span className="k">Событие</span> {n.title} <span className="muted">{until(n.t)}</span></span>}
+    </>
   );
 }
 

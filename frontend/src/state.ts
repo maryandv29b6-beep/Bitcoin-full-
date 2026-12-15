@@ -1,7 +1,8 @@
 // Workspace settings, panel catalogue and persistence.
 import { api } from "./lib";
 
-export type PanelKind = "vdelta" | "obdelta" | "dominance" | "dynamics" | "anomaly" | "cvd" | "rsi" | "macd" | "oi" | "funding" | "liq";
+export type PanelKind = "vdelta" | "obdelta" | "dominance" | "dynamics" | "anomaly" | "cvd" | "rsi" | "macd" | "oi" | "funding" | "liq"
+  | "premium" | "dvol";
 
 export interface PanelCfg { id: string; kind: PanelKind; enabled: boolean; height: number; opts: Record<string, any> }
 
@@ -17,6 +18,8 @@ export const PANEL_INFO: Record<PanelKind, { title: string; desc: string; perp?:
   oi: { title: "Открытый интерес", desc: "OI и его изменение", perp: true, group: "Деривативы" },
   funding: { title: "Funding", desc: "ставка финансирования", perp: true, group: "Деривативы" },
   liq: { title: "Ликвидации", desc: "long / short по потоку биржи", perp: true, group: "Деривативы" },
+  premium: { title: "Премии Coinbase и Кореи", desc: "% к COIN-USDT, для BTC и ETH", group: "Рынок" },
+  dvol: { title: "DVOL", desc: "индекс подразумеваемой волатильности Deribit", group: "Рынок" },
 };
 
 export const UNAVAILABLE = [
@@ -32,6 +35,7 @@ export const TABS: { id: string; title: string; kinds: PanelKind[] | null }[] = 
   { id: "cvd", title: "CVD", kinds: ["cvd", "vdelta"] },
   { id: "oi", title: "OI", kinds: ["oi", "funding"] },
   { id: "liq", title: "Ликвидации", kinds: ["liq"] },
+  { id: "market", title: "Премии и DVOL", kinds: ["premium", "dvol"] },
   { id: "all", title: "Все панели", kinds: null },
 ];
 
@@ -52,6 +56,7 @@ export interface Settings {
   wallMinDur: number;      // seconds a wall must have stood to be shown
   showBookNow: boolean;    // current book profile at the price scale
   showLiqMap: boolean;     // estimated liquidation levels from open interest
+  showOptLevels: boolean;  // option strikes with the largest open interest and max pain (Deribit)
   fpMetric: "volume" | "delta" | "buysell" | "trades" | "tdelta";
   fpStep: number | null;
   heatAgg: "mean" | "max";
@@ -88,6 +93,7 @@ export const DEFAULT_SETTINGS: Settings = {
   wallMinDur: 120,
   showBookNow: true,
   showLiqMap: true,
+  showOptLevels: true,
   fpMetric: "delta",
   fpStep: null,
   heatAgg: "mean",
@@ -109,6 +115,8 @@ export const DEFAULT_SETTINGS: Settings = {
     P("oi", true),
     P("funding", true),
     P("liq", true),
+    P("premium", true, { which: "both" }),
+    P("dvol", false),
   ],
   tab: "overview",
   mainFrac: 0.62,
