@@ -1,6 +1,7 @@
 @echo off
 rem FlowLens for Windows: run.bat  (live)   or   run.bat --demo   (synthetic data)
 rem The window stays open after an error or a stop, so the message can be read.
+if not exist "%~dp0backend\requirements.txt" goto nobackend
 cd /d "%~dp0backend"
 if not exist .venv\Scripts\python.exe (
   echo [FlowLens] First run: creating the Python environment...
@@ -23,6 +24,15 @@ echo.
 echo [FlowLens] The server has stopped. If there is an error above, see INSTALL.md, section 10.
 pause
 exit /b
+
+:nobackend
+echo.
+echo [FlowLens] The "backend" folder was not found next to run.bat.
+echo Unpack the whole archive first: right-click the FlowLens zip file, choose "Extract All",
+echo then open the extracted FlowLens folder and run run.bat from there.
+echo Starting run.bat directly from inside the zip does not work.
+pause
+exit /b 1
 
 :nopython
 echo.
