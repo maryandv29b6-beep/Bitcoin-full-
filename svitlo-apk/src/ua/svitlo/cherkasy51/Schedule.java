@@ -96,31 +96,77 @@ public final class Schedule {
         }
     }
 
-    /** Reads the newest posts for today and tomorrow. Keeps what it had for days it finds no post of. */
+    /**
+     * Reads every post for today and tomorrow. The site republishes the day several times, and each update
+     * lists only the hours still to come, so the posts are laid over one another, oldest first: what had begun
+     * before an update was published stays, what was still to come is replaced by the update.
+     * Keeps what it had for days it finds no post of.
+     */
     public void refresh(long now) throws Exception {
         String html = get(SITE + "/media?lang=uk");
         if (!html.contains("/media/")) throw new Exception("no list");
         LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
-        Map<LocalDate, String> found = new TreeMap<>();
+        Map<LocalDate, List<String>> found = new TreeMap<>();
         Matcher m = LINK.matcher(html);
-        while (m.find()) {   // the newest post of a day comes first
+        while (m.find()) {   // newest first
             Integer month = MONTH.get(m.group(3).length() >= 3 ? m.group(3).substring(0, 3).toLowerCase(java.util.Locale.ROOT) : "");
             if (month == null) continue;
             LocalDate day = near(Integer.parseInt(m.group(2)), month, today);
-            if (day == null) continue;
-            if ((day.equals(today) || day.equals(today.plusDays(1))) && !found.containsKey(day)) found.put(day, m.group(1).replace("&amp;", "&"));
+            if (day == null || !(day.equals(today) || day.equals(today.plusDays(1)))) continue;
+            List<String> urls = found.computeIfAbsent(day, k -> new ArrayList<>());
+            String url = m.group(1).replace("&amp;", "&");
+            if (!urls.contains(url) && urls.size() < 10) urls.add(url);
         }
         TreeMap<LocalDate, List<int[]>> next = new TreeMap<>();
         for (Map.Entry<LocalDate, List<int[]>> e : days.entrySet())
             if (!e.getKey().isBefore(today) && !found.containsKey(e.getKey())) next.put(e.getKey(), e.getValue());
-        for (Map.Entry<LocalDate, String> e : found.entrySet()) {
-            String url = e.getValue().startsWith("/") ? SITE + e.getValue() : e.getValue();
-            List<int[]> slots = slotsOf(get(url));
-            if (slots != null) next.put(e.getKey(), slots);
+        for (Map.Entry<LocalDate, List<String>> e : found.entrySet()) {
+            List<int[]> day = null;
+            List<String> urls = e.getValue();
+            for (int i = urls.size() - 1; i >= 0; i--) {   // oldest first
+                String url = urls.get(i).startsWith("/") ? SITE + urls.get(i) : urls.get(i);
+                String post;
+                try { post = get(url); } catch (Exception x) { if (i == 0) throw x; continue; }
+                List<int[]> slots = slotsOf(post);
+                if (slots == null) continue;
+                day = day == null ? slots : layer(day, slots, publishedMinute(post, e.getKey()));
+            }
+            if (day != null) next.put(e.getKey(), day);
         }
         days.clear();
         days.putAll(next);
         loadedAt = now;
+    }
+
+    private static final Pattern PUBLISHED = Pattern.compile("(\\d{2})\\.(\\d{2})\\.(\\d{4})\\s+(\\d{1,2}):(\\d{2})");
+
+    /** When the post was published, in minutes from the start of {@code day}: below 0 for the day before. */
+    static int publishedMinute(String html, LocalDate day) {
+        String text = html.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ").replaceAll("<[^>]*>", " ");
+        Matcher m = PUBLISHED.matcher(text);
+        if (!m.find()) return -1;   // unknown: the update replaces all
+        try {
+            LocalDate d = LocalDate.of(Integer.parseInt(m.group(3)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(1)));
+            long days = d.toEpochDay() - day.toEpochDay();
+            return (int) Math.max(-1, Math.min(1440 * 2, days * 1440 + Integer.parseInt(m.group(4)) * 60 + Integer.parseInt(m.group(5))));
+        } catch (Exception x) {
+            return -1;
+        }
+    }
+
+    /** The older spans that had begun by {@code at}, with the newer post's spans, merged. */
+    static List<int[]> layer(List<int[]> older, List<int[]> newer, int at) {
+        List<int[]> all = new ArrayList<>();
+        for (int[] x : older) if (x[0] < at) all.add(x.clone());
+        for (int[] x : newer) all.add(x.clone());
+        all.sort((p, q) -> Integer.compare(p[0], q[0]));
+        List<int[]> out = new ArrayList<>();
+        for (int[] x : all) {
+            int[] last = out.isEmpty() ? null : out.get(out.size() - 1);
+            if (last != null && x[0] <= last[1]) last[1] = Math.max(last[1], x[1]);
+            else out.add(x);
+        }
+        return out;
     }
 
     static LocalDate near(int n, int month, LocalDate today) {

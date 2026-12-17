@@ -178,11 +178,13 @@ public final class Art {
         Paint tp = paint();
         tp.setTextSize(11.5f * dp);
         tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        java.util.TreeSet<Integer> at = new java.util.TreeSet<>();
-        boolean quiet = slots == null || slots.isEmpty();
-        if (quiet) { at.add(0); at.add(720); at.add(1440); }
-        else for (int[] s : slots) { if (s[0] > 0) at.add(s[0]); if (s[1] < 1440) at.add(s[1]); }
-        boolean brief = !fits(at, false, tp, in, span, w, 4 * dp);
+        java.util.TreeSet<Integer> at = times(slots, true);
+        boolean quiet = slots == null || slots.isEmpty(), brief = false;
+        if (!fits(at, false, tp, in, span, w, 4 * dp)) {
+            java.util.TreeSet<Integer> inner = times(slots, false);
+            if (fits(inner, false, tp, in, span, w, 4 * dp)) at = inner;
+            else { brief = true; if (!fits(at, true, tp, in, span, w, 4 * dp)) at = inner; }
+        }
         float last = -1e9f;
         tp.setColor(quiet ? t.soft : t.ink);
         for (int m : at) {
@@ -195,11 +197,19 @@ public final class Art {
         return b;
     }
 
-    private static String label(int m, boolean brief) {
+    /** The times to write under a bar: where outages begin and end; 00:00 and 24:00 only when asked. */
+    public static java.util.TreeSet<Integer> times(List<int[]> slots, boolean edges) {
+        java.util.TreeSet<Integer> at = new java.util.TreeSet<>();
+        if (slots == null || slots.isEmpty()) { at.add(0); at.add(720); at.add(1440); return at; }
+        for (int[] s : slots) for (int m : s) if (edges || (m > 0 && m < 1440)) at.add(m);
+        return at;
+    }
+
+    static String label(int m, boolean brief) {
         return brief && m % 60 == 0 ? String.format("%02d", m / 60) : Schedule.hm(m);
     }
 
-    private static boolean fits(Iterable<Integer> at, boolean brief, Paint tp, float in, float span, int w, float gap) {
+    static boolean fits(Iterable<Integer> at, boolean brief, Paint tp, float in, float span, int w, float gap) {
         float last = -1e9f;
         for (int m : at) {
             String txt = label(m, brief);
