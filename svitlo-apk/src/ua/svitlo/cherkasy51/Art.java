@@ -137,32 +137,77 @@ public final class Art {
         cv.drawRoundRect(new RectF(cx - bw * 0.4f, cy + s * 0.37f, cx + bw * 0.4f, cy + s * 0.37f + bh), r, r, p);
     }
 
-    /** The day as a strip of 24 hour tiles, with a pin at now. */
+    /**
+     * The day as one bar, light where there is power and dark where there is none, a pin at now,
+     * and under it the times when the light goes and comes back, so nothing has to be counted.
+     */
     public static Bitmap strip(List<int[]> slots, int minute, int w, int h, float dp, Theme t) {
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(b);
         Paint p = paint();
-        float g = 2.5f * dp, tw = (w - 23 * g) / 24f, top = 3 * dp, bottom = h - 3 * dp, r = 4 * dp;
-        for (int i = 0; i < 24; i++) {
-            float x = i * (tw + g);
-            int a0 = i * 60, b0 = a0 + 60;
-            p.setColor(slots != null ? t.lit : (t.cut & 0x00FFFFFF) | 0x80000000);
-            cv.drawRoundRect(new RectF(x, top, x + tw, bottom), r, r, p);
-            if (slots == null) continue;
+        boolean words = h >= 28 * dp;
+        float top = 2 * dp, bar = words ? Math.min(16 * dp, h - 20 * dp) : h - 4 * dp, bottom = top + bar, r = Math.min(7 * dp, bar / 2);
+        float in = 2 * dp, span = w - 2 * in;   // room for the pin at both ends
+
+        p.setColor(slots != null ? t.lit : (t.cut & 0x00FFFFFF) | 0x80000000);
+        cv.drawRoundRect(new RectF(in, top, w - in, bottom), r, r, p);
+        if (slots != null) {
             p.setColor(t.cut);
             for (int[] s : slots) {
-                if (s[0] >= b0 || s[1] <= a0) continue;
-                cv.drawRoundRect(new RectF(x + tw * (Math.max(s[0], a0) - a0) / 60f, top, x + tw * (Math.min(s[1], b0) - a0) / 60f, bottom), r, r, p);
+                float x0 = in + span * s[0] / 1440f, x1 = in + span * s[1] / 1440f;
+                cv.drawRoundRect(new RectF(x0, top, Math.max(x1, x0 + 2 * dp), bottom), r, r, p);
             }
         }
+        // quiet marks every 6 hours so the bar reads as a day
+        p.setColor((t.ground & 0x00FFFFFF) | 0x66000000);
+        for (int hr = 6; hr < 24; hr += 6) {
+            float x = in + span * hr / 24f;
+            cv.drawRect(x - 0.5f * dp, bottom - 4 * dp, x + 0.5f * dp, bottom - 1 * dp, p);
+        }
         if (minute >= 0) {
-            float x = Math.min(w - 4 * dp, Math.max(0, w * minute / 1440f - 2 * dp));
+            float x = in + span * minute / 1440f;
             p.setColor(t.ground);
-            cv.drawRoundRect(new RectF(x - 1.5f * dp, 0, x + 5.5f * dp, h), 3 * dp, 3 * dp, p);
+            cv.drawRoundRect(new RectF(x - 3.5f * dp, 0, x + 3.5f * dp, bottom + 2 * dp), 3 * dp, 3 * dp, p);
             p.setColor(t.knob);
-            cv.drawRoundRect(new RectF(x, 0, x + 4 * dp, h), 2 * dp, 2 * dp, p);
+            cv.drawRoundRect(new RectF(x - 2 * dp, 0, x + 2 * dp, bottom + 2 * dp), 2 * dp, 2 * dp, p);
+        }
+        if (!words) return b;
+
+        // the times under the bar: each start and end of an outage (the ends of the day show by themselves);
+        // where "14:00" would touch its neighbour all are written short, "14"
+        Paint tp = paint();
+        tp.setTextSize(11.5f * dp);
+        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        java.util.TreeSet<Integer> at = new java.util.TreeSet<>();
+        boolean quiet = slots == null || slots.isEmpty();
+        if (quiet) { at.add(0); at.add(720); at.add(1440); }
+        else for (int[] s : slots) { if (s[0] > 0) at.add(s[0]); if (s[1] < 1440) at.add(s[1]); }
+        boolean brief = !fits(at, false, tp, in, span, w, 4 * dp);
+        float last = -1e9f;
+        tp.setColor(quiet ? t.soft : t.ink);
+        for (int m : at) {
+            String txt = label(m, brief);
+            float tw = tp.measureText(txt), x = Math.max(0, Math.min(w - tw, in + span * m / 1440f - tw / 2));
+            if (x < last + 2 * dp) continue;
+            cv.drawText(txt, x, h - 3 * dp, tp);
+            last = x + tw;
         }
         return b;
+    }
+
+    private static String label(int m, boolean brief) {
+        return brief && m % 60 == 0 ? String.format("%02d", m / 60) : Schedule.hm(m);
+    }
+
+    private static boolean fits(Iterable<Integer> at, boolean brief, Paint tp, float in, float span, int w, float gap) {
+        float last = -1e9f;
+        for (int m : at) {
+            String txt = label(m, brief);
+            float tw = tp.measureText(txt), x = Math.max(0, Math.min(w - tw, in + span * m / 1440f - tw / 2));
+            if (x < last + gap) return false;
+            last = x + tw;
+        }
+        return true;
     }
 
     /** Behind the content: stars at night, soft sunlight by day. Kept inside the rounded corners. */

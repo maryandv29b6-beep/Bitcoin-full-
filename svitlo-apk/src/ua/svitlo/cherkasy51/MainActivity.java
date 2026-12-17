@@ -6,7 +6,6 @@ import android.content.ComponentName;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -16,11 +15,11 @@ import android.widget.TextView;
 
 import java.util.List;
 
-/** The app screen: the state of queue 5.1 now, the day as a large dial, the outages to come, a button for the widget, and Refresh. */
+/** The app screen: the state of queue 5.1 now, today and tomorrow as bars with the times under them, the outages to come, a button for the widget, and Refresh. */
 public class MainActivity extends Activity {
     private FrameLayout frame;
-    private ImageView deco, dial;
-    private TextView label, hero, sub, title, list, note;
+    private ImageView deco, todayBar, tomorrowBar;
+    private TextView label, hero, sub, title, list, note, todayLabel, tomorrowLabel;
     private Button pin, refresh;
     private float dp;
 
@@ -52,11 +51,17 @@ public class MainActivity extends Activity {
         sub = text(18, true);
         box.addView(sub);
 
-        dial = new ImageView(this);
-        LinearLayout.LayoutParams dp1 = new LinearLayout.LayoutParams(Math.round(260 * dp), Math.round(260 * dp));
-        dp1.gravity = Gravity.CENTER_HORIZONTAL;
-        dp1.topMargin = Math.round(24 * dp);
-        box.addView(dial, dp1);
+        todayLabel = text(15, true);
+        todayLabel.setText("Сегодня");
+        todayLabel.setPadding(0, Math.round(24 * dp), 0, Math.round(6 * dp));
+        box.addView(todayLabel);
+        todayBar = new ImageView(this);
+        box.addView(todayBar, new LinearLayout.LayoutParams(-1, Math.round(44 * dp)));
+        tomorrowLabel = text(15, true);
+        tomorrowLabel.setPadding(0, Math.round(16 * dp), 0, Math.round(6 * dp));
+        box.addView(tomorrowLabel);
+        tomorrowBar = new ImageView(this);
+        box.addView(tomorrowBar, new LinearLayout.LayoutParams(-1, Math.round(44 * dp)));
 
         title = text(15, true);
         title.setText("Ближайшие отключения");
@@ -151,8 +156,15 @@ public class MainActivity extends Activity {
         sub.setText(st.sub);
 
         List<int[]> today = s.days.get(st.today);
-        dial.setImageBitmap(Art.dial(today, st.minute, !st.off && st.known, Math.round(260 * dp), dp, t));
-        dial.setContentDescription(OutageWidget.says("Сегодня", today));
+        int barW = w - Math.round(48 * dp), barH = Math.round(44 * dp);
+        todayBar.setImageBitmap(Art.strip(today, st.minute, barW, barH, dp, t));
+        todayBar.setContentDescription(OutageWidget.says("Сегодня", today));
+        java.time.LocalDate tm = st.today.plusDays(1);
+        tomorrowLabel.setText(s.days.containsKey(tm) ? "Завтра" : "Завтра · графика ещё нет");
+        tomorrowBar.setImageBitmap(Art.strip(s.days.get(tm), -1, barW, barH, dp, t));
+        tomorrowBar.setContentDescription(OutageWidget.says("Завтра", s.days.get(tm)));
+        todayLabel.setTextColor(t.soft);
+        tomorrowLabel.setTextColor(t.soft);
 
         StringBuilder b = new StringBuilder();
         for (String[] r : OutageWidget.rows(s, st)) b.append(b.length() > 0 ? "\n" : "").append(r[0]).append("    ").append(r[1]);

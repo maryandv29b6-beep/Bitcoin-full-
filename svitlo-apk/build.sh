@@ -9,7 +9,7 @@ rm -rf "$OUT" && mkdir -p "$OUT/gen" "$OUT/classes"
 
 "$BT/aapt2" compile --dir res -o "$OUT/res.zip"
 "$BT/aapt2" link -I "$ANDROID_JAR" --manifest AndroidManifest.xml \
-  --min-sdk-version 26 --target-sdk-version 34 --version-code 3 --version-name 1.2 \
+  --min-sdk-version 26 --target-sdk-version 34 --version-code 4 --version-name 1.3 \
   --java "$OUT/gen" -o "$OUT/base.apk" "$OUT/res.zip"
 
 javac -encoding UTF-8 --release 11 -classpath "$ANDROID_JAR" -d "$OUT/classes" \

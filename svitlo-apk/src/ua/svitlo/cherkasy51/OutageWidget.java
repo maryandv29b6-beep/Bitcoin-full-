@@ -18,13 +18,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** Home screen widget: a sunny gradient while there is power, a starry night while there is none; the day as a 24-hour dial. */
+/** Home screen widget: a sunny gradient while there is power, a starry night while there is none; the hours without power written out, and the day as a bar with the times under it. */
 public class OutageWidget extends AppWidgetProvider {
     static final String REFRESH = "ua.svitlo.cherkasy51.REFRESH";
     static final String TICK = "ua.svitlo.cherkasy51.TICK";
-    private static final int[][] ROWS = {
-        { R.id.row0, R.id.row0_time, R.id.row0_meta }, { R.id.row1, R.id.row1_time, R.id.row1_meta },
-        { R.id.row2, R.id.row2_time, R.id.row2_meta }, { R.id.row3, R.id.row3_time, R.id.row3_meta } };
+    private static final int[] CHIPS = { R.id.chip0, R.id.chip1, R.id.chip2 };
 
     @Override
     public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
@@ -104,62 +102,61 @@ public class OutageWidget extends AppWidgetProvider {
         v.setInt(R.id.pill, "setBackgroundResource", pill);
         v.setInt(R.id.countdown, "setBackgroundResource", pill);
 
-        // words
+        // words; on a short widget the group moves to the title of the list, to leave room for the countdown
+        boolean roomy = wDp >= 260, short_ = hDp < 150;
+        v.setViewVisibility(R.id.pill, short_ ? View.GONE : View.VISIBLE);
         v.setTextViewText(R.id.label, "Группа " + Schedule.QUEUE + stale(s, now));
         v.setTextViewText(R.id.hero, st.hero);
         v.setTextViewText(R.id.sub, st.sub);
-        v.setTextViewTextSize(R.id.hero, TypedValue.COMPLEX_UNIT_SP, wDp < 260 ? 25 : 30);
+        v.setTextViewTextSize(R.id.hero, TypedValue.COMPLEX_UNIT_SP, roomy ? 28 : 25);
+        v.setInt(R.id.sub, "setMaxLines", short_ ? 1 : 2);
         for (int id : new int[] { R.id.hero, R.id.label, R.id.countdown }) v.setTextColor(id, t.ink);
-        for (int id : new int[] { R.id.sub, R.id.more_title, R.id.tomorrow_label }) v.setTextColor(id, t.soft);
+        for (int id : new int[] { R.id.sub, R.id.chips_title, R.id.today_label, R.id.tomorrow_label }) v.setTextColor(id, t.soft);
         v.setInt(R.id.bolt, "setColorFilter", t.ink);
         v.setInt(R.id.refresh, "setColorFilter", t.soft);
 
         // the countdown to the next change
-        boolean count = st.next > 0 && st.next - now < 86400000L && hDp >= (wDp < 260 ? 190 : 140);
+        boolean count = st.next > 0 && st.next - now < 86400000L && (roomy || hDp >= 150);
         v.setViewVisibility(R.id.countdown, count ? View.VISIBLE : View.GONE);
         if (count) {
-            v.setChronometer(R.id.countdown, SystemClock.elapsedRealtime() + (st.next - now), (wDp < 260 ? "через " : st.off ? "свет через " : "отключат через ") + "%s", true);
+            v.setChronometer(R.id.countdown, SystemClock.elapsedRealtime() + (st.next - now), (roomy ? (st.off ? "свет через " : "отключат через ") : "через ") + "%s", true);
             v.setChronometerCountDown(R.id.countdown, true);
         }
 
-        // the dial, or a strip of hours where there is no room for it
-        List<int[]> today = s.days.get(st.today);
-        boolean roomy = wDp >= 260, big = roomy && hDp >= 160;
-        v.setViewVisibility(R.id.dial, big ? View.VISIBLE : View.GONE);
-        v.setViewVisibility(R.id.dial_small, roomy && !big ? View.VISIBLE : View.GONE);
-        v.setViewVisibility(R.id.strip, roomy ? View.GONE : View.VISIBLE);
-        String says = says("Сегодня", today);
+        // the hours without power, as words: the one going on now is marked
+        v.setViewVisibility(R.id.chips, roomy ? View.VISIBLE : View.GONE);
         if (roomy) {
-            int id = big ? R.id.dial : R.id.dial_small;
-            v.setImageViewBitmap(id, Art.dial(today, st.minute, lit, Math.round((big ? 124 : 88) * dp), dp, t));
-            v.setContentDescription(id, says);
-        } else {
-            v.setImageViewBitmap(R.id.strip, Art.strip(today, st.minute, Math.round((wDp - 36) * dp), Math.round(22 * dp), dp, t));
-            v.setContentDescription(R.id.strip, says);
+            List<String[]> rows = chips(s, st);
+            int fit = Math.max(1, Math.min(CHIPS.length, (hDp - 28 - 16) / 30));
+            v.setTextViewText(R.id.chips_title, short_ ? "Без света · " + Schedule.QUEUE + stale(s, now) : "Без света");
+            for (int i = 0; i < CHIPS.length; i++) {
+                boolean show = i < fit && (i < rows.size() || (i == 0 && rows.isEmpty()));
+                v.setViewVisibility(CHIPS[i], show ? View.VISIBLE : View.GONE);
+                if (!show) continue;
+                String[] r = rows.isEmpty() ? new String[] { st.known ? "больше нет" : "ждём график", "" } : rows.get(i);
+                boolean nowChip = "1".equals(r[1]);
+                v.setTextViewText(CHIPS[i], r[0]);
+                v.setInt(CHIPS[i], "setBackgroundResource", nowChip ? (st.off ? R.drawable.chip_now_off : R.drawable.chip_now_on) : (st.off ? R.drawable.chip_off : R.drawable.chip_on));
+                v.setTextColor(CHIPS[i], nowChip ? (st.off ? 0xFF141D40 : 0xFFFFE07A) : (rows.isEmpty() ? t.soft : t.ink));
+            }
         }
 
-        // tall: the outages to come as cards, and tomorrow
-        boolean more = hDp >= 270;
+        // the day as a bar with the times under it: on a small widget in place of the list, on a tall one today and tomorrow
+        List<int[]> today = s.days.get(st.today);
+        boolean more = hDp >= 230, strip = !more && (!roomy || hDp >= 175);
+        int barW = Math.round((wDp - 36) * dp), barH = Math.round(36 * dp);
+        v.setViewVisibility(R.id.strip, strip ? View.VISIBLE : View.GONE);
+        if (strip) {
+            v.setImageViewBitmap(R.id.strip, Art.strip(today, st.minute, barW, barH, dp, t));
+            v.setContentDescription(R.id.strip, says("Сегодня", today));
+        }
         v.setViewVisibility(R.id.more, more ? View.VISIBLE : View.GONE);
         if (more) {
-            List<String[]> rows = rows(s, st);
-            int fit = Math.max(1, Math.min(ROWS.length, (hDp - 36 - 150 - 14 - 20 - 50) / 44));
-            int row = st.off ? R.drawable.row_off : R.drawable.row_on;
-            for (int i = 0; i < ROWS.length; i++) {
-                boolean show = i < fit && (i < rows.size() || (i == 0 && rows.isEmpty()));
-                v.setViewVisibility(ROWS[i][0], show ? View.VISIBLE : View.GONE);
-                if (!show) continue;
-                String[] r = rows.isEmpty() ? new String[] { st.known ? "Больше отключений нет" : "Ждём график", "", "" } : rows.get(i);
-                boolean nowRow = "1".equals(r[2]);
-                v.setInt(ROWS[i][0], "setBackgroundResource", row);
-                v.setTextViewText(ROWS[i][1], r[0]);
-                v.setTextViewText(ROWS[i][2], r[1]);
-                v.setTextColor(ROWS[i][1], t.ink);
-                v.setTextColor(ROWS[i][2], nowRow ? t.ink : t.soft);
-            }
+            v.setImageViewBitmap(R.id.today, Art.strip(today, st.minute, barW, barH, dp, t));
+            v.setContentDescription(R.id.today, says("Сегодня", today));
             LocalDate tomorrow = st.today.plusDays(1);
             v.setTextViewText(R.id.tomorrow_label, s.days.containsKey(tomorrow) ? "Завтра" : "Завтра · графика ещё нет");
-            v.setImageViewBitmap(R.id.tomorrow, Art.strip(s.days.get(tomorrow), -1, Math.round((wDp - 36) * dp), Math.round(22 * dp), dp, t));
+            v.setImageViewBitmap(R.id.tomorrow, Art.strip(s.days.get(tomorrow), -1, barW, barH, dp, t));
             v.setContentDescription(R.id.tomorrow, says("Завтра", s.days.get(tomorrow)));
         }
 
@@ -184,6 +181,27 @@ public class OutageWidget extends AppWidgetProvider {
             }
         }
         return out;
+    }
+
+    /** The outages now and to come, short enough for a chip: [text, "1" if now]. */
+    static List<String[]> chips(Schedule s, Status st) {
+        List<String[]> out = new ArrayList<>();
+        for (Map.Entry<LocalDate, List<int[]>> e : s.days.entrySet()) {
+            if (e.getKey().isBefore(st.today)) continue;
+            boolean isToday = e.getKey().equals(st.today);
+            for (int[] x : e.getValue()) {
+                if (isToday && x[1] <= st.minute) continue;
+                boolean now = isToday && x[0] <= st.minute && st.minute < x[1];
+                String txt = isToday ? Schedule.hm(x[0]) + " – " + Schedule.hm(x[1]) : "завтра " + brief(x[0]) + "–" + brief(x[1]);
+                out.add(new String[] { txt, now ? "1" : "" });
+            }
+        }
+        return out;
+    }
+
+    /** "06" for 06:00, "06:30" otherwise. */
+    static String brief(int min) {
+        return min % 60 == 0 ? String.format("%02d", min / 60) : Schedule.hm(min);
     }
 
     static String stale(Schedule s, long now) {
