@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Свет 5.1</string>
+    <string name="widget_name">Свет 5.1 — Черкасская обл.</string>
+    <string name="widget_desc">График отключений света, группа 5.1</string>
+</resources>

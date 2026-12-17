@@ -37,7 +37,7 @@ const dayNear = (n, month, today) => { const y = partsOf(today).year; let d = da
 
 // The text of 1 post: the line of the queue, its spans in minutes. null when the queue is not in it.
 const slotsOf = html => {
-  const i = html.indexOf("post-article-body");
+  const i = html.indexOf("class=\"post-article-body\"");
   if (i < 0) return null;
   const text = html.slice(i, html.indexOf("</div>", i)).replace(/<\/p>|<br\s*\/?>|<\/div>|<\/li>/gi, " ").replace(/<[^>]*>/g, "").replace(/&nbsp;|&#160;/g, " ").replace(/\s+/g, " ");
   const part = text.split(/(?=\b\d\.\d\s)/).find(p => p.startsWith(QUEUE + " "));
