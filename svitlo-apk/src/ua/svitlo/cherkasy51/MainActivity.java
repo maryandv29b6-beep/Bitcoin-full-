@@ -8,100 +8,105 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.util.ArrayList;
 import java.util.List;
 
-/** The app screen: the state of queue 5.1 now, the day as tiles, a button to put the widget on the Home screen, and Refresh. */
+/** The app screen: the state of queue 5.1 now, the day as a large dial, the outages to come, a button for the widget, and Refresh. */
 public class MainActivity extends Activity {
-    private ScrollView scroll;
-    private TextView label, hero, sub, list, note;
-    private ImageView lane;
+    private FrameLayout frame;
+    private ImageView deco, dial;
+    private TextView label, hero, sub, title, list, note;
     private Button pin, refresh;
-    private final List<TextView> softs = new ArrayList<>();
+    private float dp;
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        float dp = getResources().getDisplayMetrics().density;
+        dp = getResources().getDisplayMetrics().density;
         int pad = Math.round(24 * dp);
 
-        scroll = new ScrollView(this);
+        frame = new FrameLayout(this);
+        deco = new ImageView(this);
+        deco.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        frame.addView(deco, new FrameLayout.LayoutParams(-1, -1));
+        ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
+        frame.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(pad, pad, pad, pad);
         scroll.addView(box);
 
-        label = soft("Группа " + Schedule.QUEUE + " · Черкасская область", 15);
+        label = text(15, true);
+        label.setText("⚡ Группа " + Schedule.QUEUE + " · Черкасская область");
         box.addView(label);
-        hero = new TextView(this);
-        hero.setTextSize(44);
-        hero.setTypeface(Typeface.DEFAULT_BOLD);
-        hero.setPadding(0, Math.round(8 * dp), 0, 0);
+        hero = text(44, true);
+        hero.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        hero.setPadding(0, Math.round(10 * dp), 0, 0);
         box.addView(hero);
-        sub = soft("", 18);
+        sub = text(18, true);
         box.addView(sub);
 
-        lane = new ImageView(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.round(32 * dp));
-        lp.topMargin = Math.round(28 * dp);
-        box.addView(lane, lp);
-        LinearLayout hours = new LinearLayout(this);
-        for (String h : new String[] { "00", "06", "12", "18", "24" }) {
-            TextView t = soft(h, 13);
-            t.setGravity(h.equals("00") ? Gravity.START : h.equals("24") ? Gravity.END : Gravity.CENTER);
-            hours.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        }
-        box.addView(hours);
+        dial = new ImageView(this);
+        LinearLayout.LayoutParams dp1 = new LinearLayout.LayoutParams(Math.round(260 * dp), Math.round(260 * dp));
+        dp1.gravity = Gravity.CENTER_HORIZONTAL;
+        dp1.topMargin = Math.round(24 * dp);
+        box.addView(dial, dp1);
 
-        list = new TextView(this);
-        list.setTextSize(17);
-        list.setLineSpacing(10 * dp, 1);
-        list.setPadding(Math.round(16 * dp), Math.round(14 * dp), Math.round(16 * dp), Math.round(14 * dp));
-        LinearLayout.LayoutParams listP = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        listP.topMargin = Math.round(20 * dp);
-        listP.bottomMargin = Math.round(20 * dp);
-        box.addView(list, listP);
+        title = text(15, true);
+        title.setText("Ближайшие отключения");
+        title.setPadding(0, Math.round(24 * dp), 0, Math.round(8 * dp));
+        box.addView(title);
+        list = text(18, false);
+        list.setLineSpacing(12 * dp, 1);
+        list.setPadding(Math.round(18 * dp), Math.round(14 * dp), Math.round(18 * dp), Math.round(14 * dp));
+        box.addView(list, new LinearLayout.LayoutParams(-1, -2));
 
-        pin = new Button(this);
-        pin.setText("Добавить виджет на экран");
-        pin.setAllCaps(false);
-        pin.setTextSize(16);
+        pin = button("Добавить виджет на экран");
         pin.setOnClickListener(x -> {
             AppWidgetManager m = getSystemService(AppWidgetManager.class);
             if (m != null && m.isRequestPinAppWidgetSupported())
                 m.requestPinAppWidget(new ComponentName(this, OutageWidget.class), null, null);
             else note.setText("Удерживайте палец на главном экране → Виджеты → «Свет 5.1».");
         });
-        box.addView(pin);
-        refresh = new Button(this);
-        refresh.setText("Обновить график");
-        refresh.setAllCaps(false);
-        refresh.setTextSize(16);
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, Math.round(52 * dp));
+        pp.topMargin = Math.round(24 * dp);
+        box.addView(pin, pp);
+        refresh = button("Обновить график");
         refresh.setOnClickListener(x -> load());
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, Math.round(52 * dp));
         rp.topMargin = Math.round(12 * dp);
         box.addView(refresh, rp);
-        note = soft("Источник: новости «Графік погодинних відключень» на cherkasyoblenergo.com", 13);
+        note = text(13, false);
+        note.setText("Источник: новости «Графік погодинних відключень» на cherkasyoblenergo.com");
         note.setPadding(0, Math.round(16 * dp), 0, 0);
         box.addView(note);
 
-        setContentView(scroll);
+        setContentView(frame);
         show();
         load();
     }
 
-    private TextView soft(String s, int sp) {
+    private TextView text(int sp, boolean medium) {
         TextView t = new TextView(this);
-        t.setText(s);
         t.setTextSize(sp);
-        softs.add(t);
+        if (medium) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         return t;
+    }
+
+    private Button button(String s) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextSize(16);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        b.setStateListAnimator(null);
+        return b;
     }
 
     private void load() {
@@ -128,37 +133,44 @@ public class MainActivity extends Activity {
         Schedule s = Schedule.load(this);
         long now = System.currentTimeMillis();
         Status st = new Status(s, now);
-        OutageWidget.Pal k = new OutageWidget.Pal(this, st.off);
-        float dp = getResources().getDisplayMetrics().density;
+        Art.Theme t = new Art.Theme(this, st.off);
 
-        scroll.setBackgroundColor(k.ground);
-        getWindow().setStatusBarColor(k.ground);
-        getWindow().setNavigationBarColor(k.ground);
-        for (TextView t : softs) t.setTextColor(k.soft);
-        hero.setTextColor(k.ink);
-        list.setTextColor(k.ink);
+        frame.setBackgroundResource(st.off ? R.drawable.bg_off : R.drawable.bg_on);
+        int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
+        deco.setImageBitmap(Art.deco(w / 2, h / 2, dp / 2, t));
+        getWindow().setStatusBarColor(0);
+        getWindow().setNavigationBarColor(0);
+
+        label.setTextColor(t.ink);
+        hero.setTextColor(t.ink);
+        sub.setTextColor(t.soft);
+        title.setTextColor(t.soft);
+        list.setTextColor(t.ink);
+        note.setTextColor(t.soft);
         hero.setText(st.hero);
         sub.setText(st.sub);
 
-        int w = Math.max(200, getResources().getDisplayMetrics().widthPixels - Math.round(48 * dp));
-        lane.setImageBitmap(OutageWidget.lane(s.days.get(st.today), st.minute, w, Math.round(32 * dp), dp, k));
-        lane.setContentDescription(OutageWidget.says("Сегодня", s.days.get(st.today)));
-        List<String> rows = st.rows(s);
-        list.setText(rows.isEmpty() ? (st.known ? "Больше отключений сегодня нет" : "Ждём график") : String.join("\n", rows));
-        GradientDrawable boxBg = new GradientDrawable();
-        boxBg.setCornerRadius(16 * dp);
-        boxBg.setColor(k.box);
-        list.setBackground(boxBg);
+        List<int[]> today = s.days.get(st.today);
+        dial.setImageBitmap(Art.dial(today, st.minute, !st.off && st.known, Math.round(260 * dp), dp, t));
+        dial.setContentDescription(OutageWidget.says("Сегодня", today));
+
+        StringBuilder b = new StringBuilder();
+        for (String[] r : OutageWidget.rows(s, st)) b.append(b.length() > 0 ? "\n" : "").append(r[0]).append("    ").append(r[1]);
+        list.setText(b.length() > 0 ? b : (st.known ? "Больше отключений сегодня нет" : "Ждём график"));
+        GradientDrawable card = new GradientDrawable();
+        card.setCornerRadius(18 * dp);
+        card.setColor(st.off ? 0x1AFFFFFF : 0x47FFFFFF);
+        list.setBackground(card);
 
         GradientDrawable main = new GradientDrawable();
         main.setCornerRadius(100 * dp);
-        main.setColor(k.ink);
+        main.setColor(t.ink);
         pin.setBackground(main);
-        pin.setTextColor(k.ground);
+        pin.setTextColor(st.off ? 0xFF141D40 : 0xFFFFE07A);
         GradientDrawable line = new GradientDrawable();
         line.setCornerRadius(100 * dp);
-        line.setStroke(Math.round(1.5f * dp), k.ink);
+        line.setStroke(Math.round(1.5f * dp), t.ink);
         refresh.setBackground(line);
-        refresh.setTextColor(k.ink);
+        refresh.setTextColor(t.ink);
     }
 }

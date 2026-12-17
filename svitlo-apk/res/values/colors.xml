@@ -1,22 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- with power: warm yellow -->
-    <color name="on_ground">#FFFFD84D</color>
-    <color name="on_ink">#FF2B2100</color>
-    <color name="on_soft">#FF5A4600</color>
-    <color name="on_box">#FFF5C518</color>
-    <color name="on_lit">#FFFFF3B8</color>
-    <color name="on_dark">#FF2B2100</color>
-    <color name="on_bulb">#FFFFF6CC</color>
-    <color name="on_base">#FF2B2100</color>
-    <!-- without power: night blue -->
-    <color name="off_ground">#FF1F2A4D</color>
-    <color name="off_ink">#FFFFFFFF</color>
-    <color name="off_soft">#FFC4CBE0</color>
-    <color name="off_box">#FF2A3660</color>
-    <color name="off_lit">#FFFFD84D</color>
-    <color name="off_dark">#FF3E4B7A</color>
-    <color name="off_bulb">#FF3E4B7A</color>
-    <color name="off_base">#FFC4CBE0</color>
+    <!-- with power: a sunny gradient -->
+    <color name="on_top">#FFFFE992</color>
+    <color name="on_bottom">#FFFFC531</color>
+    <!-- without power: a night gradient -->
+    <color name="off_top">#FF2B3A74</color>
+    <color name="off_bottom">#FF0E1531</color>
     <color name="icon_bg">#FF1F2A4D</color>
 </resources>

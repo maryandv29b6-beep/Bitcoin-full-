@@ -1,180 +1,187 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="@drawable/bg"
-    android:paddingStart="20dp"
-    android:paddingEnd="20dp"
-    android:paddingTop="10dp"
-    android:paddingBottom="16dp">
+    android:background="@drawable/bg_on">
+
+    <!-- stars at night, soft light by day -->
+    <ImageView
+        android:id="@+id/deco"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:importantForAccessibility="no" />
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical">
-
-        <TextView
-            android:id="@+id/label"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Группа 5.1"
-            android:textColor="@color/on_soft"
-            android:textSize="15sp"
-            android:maxLines="1"
-            android:ellipsize="end" />
-
-        <ImageView
-            android:id="@+id/refresh"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="-10dp"
-            android:padding="10dp"
-            android:src="@drawable/ic_refresh"
-            android:contentDescription="Обновить" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center_vertical"
+        android:padding="18dp">
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/hero"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Загрузка"
-                android:textColor="@color/on_ink"
-                android:textSize="32sp"
-                android:textStyle="bold"
-                android:maxLines="1"
-                android:ellipsize="end" />
-
-            <TextView
-                android:id="@+id/sub"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Читаю график"
-                android:textColor="@color/on_soft"
-                android:textSize="15sp"
-                android:maxLines="2" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
 
             <LinearLayout
-                android:id="@+id/count_box"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:orientation="horizontal">
+                android:layout_weight="1"
+                android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/count_label"
+                <LinearLayout
+                    android:id="@+id/pill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:text="через"
-                    android:textColor="@color/on_soft"
-                    android:textSize="15sp" />
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="@drawable/pill_on"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="12dp"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp">
+
+                    <ImageView
+                        android:id="@+id/bolt"
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:layout_marginEnd="4dp"
+                        android:src="@drawable/ic_bolt" />
+
+                    <TextView
+                        android:id="@+id/label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Группа 5.1"
+                        android:textSize="13sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/hero"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Загрузка"
+                    android:textSize="30sp"
+                    android:fontFamily="sans-serif-black"
+                    android:letterSpacing="-0.02"
+                    android:maxLines="1"
+                    android:ellipsize="end" />
+
+                <TextView
+                    android:id="@+id/sub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Читаю график"
+                    android:textSize="15sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="2" />
 
                 <Chronometer
                     android:id="@+id/countdown"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:textColor="@color/on_ink"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/pill_on"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:paddingTop="3dp"
+                    android:paddingBottom="3dp"
+                    android:textSize="14sp"
+                    android:fontFamily="sans-serif-medium" />
             </LinearLayout>
+
+            <ImageView
+                android:id="@+id/dial"
+                android:layout_width="124dp"
+                android:layout_height="124dp"
+                android:layout_marginStart="10dp"
+                android:scaleType="fitCenter" />
+
+            <ImageView
+                android:id="@+id/dial_small"
+                android:layout_width="88dp"
+                android:layout_height="88dp"
+                android:layout_marginStart="10dp"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
         </LinearLayout>
 
-        <FrameLayout
-            android:id="@+id/bulb_box"
-            android:layout_width="60dp"
-            android:layout_height="60dp"
-            android:layout_marginStart="12dp">
+        <!-- small widgets: the day as a strip of hours -->
+        <ImageView
+            android:id="@+id/strip"
+            android:layout_width="match_parent"
+            android:layout_height="22dp"
+            android:layout_marginTop="12dp"
+            android:scaleType="fitXY"
+            android:visibility="gone" />
 
-            <ImageView android:id="@+id/bulb_rays" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/bulb_rays" />
-            <ImageView android:id="@+id/bulb_glass" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/bulb_glass" />
-            <ImageView android:id="@+id/bulb_base" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/bulb_base" />
-        </FrameLayout>
+        <!-- tall widgets: the outages to come, and tomorrow -->
+        <LinearLayout
+            android:id="@+id/more"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="14dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/more_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Ближайшие отключения"
+                android:textSize="13sp"
+                android:fontFamily="sans-serif-medium" />
+
+            <LinearLayout android:id="@+id/row0" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/row_on" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="9dp" android:paddingBottom="9dp">
+                <TextView android:id="@+id/row0_time" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="16sp" android:fontFamily="sans-serif-medium" android:maxLines="1" />
+                <TextView android:id="@+id/row0_meta" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="14sp" android:maxLines="1" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/row1" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/row_on" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="9dp" android:paddingBottom="9dp">
+                <TextView android:id="@+id/row1_time" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="16sp" android:fontFamily="sans-serif-medium" android:maxLines="1" />
+                <TextView android:id="@+id/row1_meta" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="14sp" android:maxLines="1" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/row2" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/row_on" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="9dp" android:paddingBottom="9dp">
+                <TextView android:id="@+id/row2_time" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="16sp" android:fontFamily="sans-serif-medium" android:maxLines="1" />
+                <TextView android:id="@+id/row2_meta" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="14sp" android:maxLines="1" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/row3" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/row_on" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="9dp" android:paddingBottom="9dp">
+                <TextView android:id="@+id/row3_time" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="16sp" android:fontFamily="sans-serif-medium" android:maxLines="1" />
+                <TextView android:id="@+id/row3_meta" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="14sp" android:maxLines="1" />
+            </LinearLayout>
+
+            <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:minHeight="4dp" />
+
+            <TextView
+                android:id="@+id/tomorrow_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Завтра"
+                android:textSize="13sp"
+                android:fontFamily="sans-serif-medium" />
+
+            <ImageView
+                android:id="@+id/tomorrow"
+                android:layout_width="match_parent"
+                android:layout_height="22dp"
+                android:layout_marginTop="6dp"
+                android:scaleType="fitXY" />
+        </LinearLayout>
     </LinearLayout>
 
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:minHeight="8dp" />
-
-    <TextView
-        android:id="@+id/today_label"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Сегодня"
-        android:textColor="@color/on_soft"
-        android:textSize="13sp"
-        android:textStyle="bold"
-        android:visibility="gone" />
-
     <ImageView
-        android:id="@+id/lane"
-        android:layout_width="match_parent"
-        android:layout_height="24dp"
-        android:scaleType="fitXY"
-        android:contentDescription="Сегодня" />
-
-    <TextView
-        android:id="@+id/lane2_label"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="Завтра"
-        android:textColor="@color/on_soft"
-        android:textSize="13sp"
-        android:textStyle="bold"
-        android:visibility="gone" />
-
-    <ImageView
-        android:id="@+id/lane2"
-        android:layout_width="match_parent"
-        android:layout_height="24dp"
-        android:scaleType="fitXY"
-        android:visibility="gone"
-        android:contentDescription="Завтра" />
-
-    <LinearLayout
-        android:id="@+id/hours"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:orientation="horizontal">
-
-        <TextView android:id="@+id/h0" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="00" android:textColor="@color/on_soft" android:textSize="13sp" />
-        <TextView android:id="@+id/h6" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="06" android:textColor="@color/on_soft" android:textSize="13sp" android:gravity="center" />
-        <TextView android:id="@+id/h12" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="12" android:textColor="@color/on_soft" android:textSize="13sp" android:gravity="center" />
-        <TextView android:id="@+id/h18" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="18" android:textColor="@color/on_soft" android:textSize="13sp" android:gravity="center" />
-        <TextView android:id="@+id/h24" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="24" android:textColor="@color/on_soft" android:textSize="13sp" android:gravity="end" />
-    </LinearLayout>
-
-    <TextView
-        android:id="@+id/list"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="10dp"
-        android:background="@drawable/box_on"
-        android:textColor="@color/on_ink"
-        android:textSize="15sp"
-        android:lineSpacingExtra="8dp"
-        android:visibility="gone" />
-</LinearLayout>
+        android:id="@+id/refresh"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="6dp"
+        android:padding="9dp"
+        android:src="@drawable/ic_refresh"
+        android:contentDescription="Обновить" />
+</FrameLayout>

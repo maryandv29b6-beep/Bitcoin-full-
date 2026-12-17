@@ -7,41 +7,24 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.SystemClock;
-import android.text.SpannableStringBuilder;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.StyleSpan;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
-/** Home screen widget: warm yellow while there is power, night blue while there is none; the day as 24 hour tiles. */
+/** Home screen widget: a sunny gradient while there is power, a starry night while there is none; the day as a 24-hour dial. */
 public class OutageWidget extends AppWidgetProvider {
     static final String REFRESH = "ua.svitlo.cherkasy51.REFRESH";
     static final String TICK = "ua.svitlo.cherkasy51.TICK";
-
-    /** The colors of the moment. */
-    static final class Pal {
-        final int ground, ink, soft, box, lit, dark, bulb, base;
-        Pal(Context c, boolean off) {
-            ground = c.getColor(off ? R.color.off_ground : R.color.on_ground);
-            ink = c.getColor(off ? R.color.off_ink : R.color.on_ink);
-            soft = c.getColor(off ? R.color.off_soft : R.color.on_soft);
-            box = c.getColor(off ? R.color.off_box : R.color.on_box);
-            lit = c.getColor(off ? R.color.off_lit : R.color.on_lit);
-            dark = c.getColor(off ? R.color.off_dark : R.color.on_dark);
-            bulb = c.getColor(off ? R.color.off_bulb : R.color.on_bulb);
-            base = c.getColor(off ? R.color.off_base : R.color.on_base);
-        }
-    }
+    private static final int[][] ROWS = {
+        { R.id.row0, R.id.row0_time, R.id.row0_meta }, { R.id.row1, R.id.row1_time, R.id.row1_meta },
+        { R.id.row2, R.id.row2_time, R.id.row2_meta }, { R.id.row3, R.id.row3_time, R.id.row3_meta } };
 
     @Override
     public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
@@ -94,76 +77,90 @@ public class OutageWidget extends AppWidgetProvider {
         Schedule s = Schedule.load(c);
         long now = System.currentTimeMillis();
         Status st = new Status(s, now);
-        for (int id : ids) m.updateAppWidget(id, render(c, s, st, now, m.getAppWidgetOptions(id)));
+        for (int id : ids) {
+            try {
+                m.updateAppWidget(id, render(c, s, st, now, m.getAppWidgetOptions(id)));
+            } catch (Exception ignored) {
+                // never leave the widget without a picture because of 1 bad draw
+            }
+        }
         scheduleTick(c, s, now);
     }
 
     static RemoteViews render(Context c, Schedule s, Status st, long now, Bundle opt) {
         float dp = c.getResources().getDisplayMetrics().density;
-        int wDp = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 300);
-        int hDp = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 140);
-        if (wDp <= 0) wDp = 300;
-        if (hDp <= 0) hDp = 140;
-        Pal k = new Pal(c, st.off);
-
+        int wDp = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0), hDp = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0);
+        if (wDp <= 0) wDp = 320;
+        if (hDp <= 0) hDp = 150;
+        Art.Theme t = new Art.Theme(c, st.off);
+        boolean lit = !st.off && st.known;
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget);
-        v.setInt(R.id.root, "setBackgroundResource", st.off ? R.drawable.bg_off : R.drawable.bg);
-        v.setInt(R.id.list, "setBackgroundResource", st.off ? R.drawable.box_off : R.drawable.box_on);
+
+        // the ground and what is behind the words
+        v.setInt(R.id.root, "setBackgroundResource", st.off ? R.drawable.bg_off : R.drawable.bg_on);
+        float ds = Math.min(dp, 2f);   // the backdrop is soft: 2x is enough
+        v.setImageViewBitmap(R.id.deco, Art.deco(Math.round(wDp * ds), Math.round(hDp * ds), ds, t));
+        int pill = st.off ? R.drawable.pill_off : R.drawable.pill_on;
+        v.setInt(R.id.pill, "setBackgroundResource", pill);
+        v.setInt(R.id.countdown, "setBackgroundResource", pill);
+
+        // words
         v.setTextViewText(R.id.label, "Группа " + Schedule.QUEUE + stale(s, now));
         v.setTextViewText(R.id.hero, st.hero);
         v.setTextViewText(R.id.sub, st.sub);
-        for (int id : new int[] { R.id.hero, R.id.countdown, R.id.list }) v.setTextColor(id, k.ink);
-        for (int id : new int[] { R.id.label, R.id.sub, R.id.count_label, R.id.today_label, R.id.lane2_label, R.id.h0, R.id.h6, R.id.h12, R.id.h18, R.id.h24 }) v.setTextColor(id, k.soft);
-        v.setInt(R.id.refresh, "setColorFilter", k.ink);
-        v.setTextViewTextSize(R.id.hero, android.util.TypedValue.COMPLEX_UNIT_SP, wDp < 220 ? 26 : 32);
+        v.setTextViewTextSize(R.id.hero, TypedValue.COMPLEX_UNIT_SP, wDp < 260 ? 25 : 30);
+        for (int id : new int[] { R.id.hero, R.id.label, R.id.countdown }) v.setTextColor(id, t.ink);
+        for (int id : new int[] { R.id.sub, R.id.more_title, R.id.tomorrow_label }) v.setTextColor(id, t.soft);
+        v.setInt(R.id.bolt, "setColorFilter", t.ink);
+        v.setInt(R.id.refresh, "setColorFilter", t.soft);
 
-        // The bulb: lit with rays while there is power.
-        boolean lit = !st.off && st.known;
-        v.setInt(R.id.bulb_glass, "setColorFilter", k.bulb);
-        v.setInt(R.id.bulb_base, "setColorFilter", k.base);
-        v.setInt(R.id.bulb_rays, "setColorFilter", k.base);
-        v.setViewVisibility(R.id.bulb_rays, lit ? View.VISIBLE : View.INVISIBLE);
-        v.setContentDescription(R.id.bulb_box, st.hero);
-        v.setViewVisibility(R.id.bulb_box, wDp >= 230 ? View.VISIBLE : View.GONE);
-
-        if (st.next > 0 && st.next - now < 86400000L && hDp >= 130) {
-            v.setViewVisibility(R.id.count_box, View.VISIBLE);
-            v.setChronometer(R.id.countdown, SystemClock.elapsedRealtime() + (st.next - now), null, true);
+        // the countdown to the next change
+        boolean count = st.next > 0 && st.next - now < 86400000L && hDp >= (wDp < 260 ? 190 : 140);
+        v.setViewVisibility(R.id.countdown, count ? View.VISIBLE : View.GONE);
+        if (count) {
+            v.setChronometer(R.id.countdown, SystemClock.elapsedRealtime() + (st.next - now), (wDp < 260 ? "через " : st.off ? "свет через " : "отключат через ") + "%s", true);
             v.setChronometerCountDown(R.id.countdown, true);
+        }
+
+        // the dial, or a strip of hours where there is no room for it
+        List<int[]> today = s.days.get(st.today);
+        boolean roomy = wDp >= 260, big = roomy && hDp >= 160;
+        v.setViewVisibility(R.id.dial, big ? View.VISIBLE : View.GONE);
+        v.setViewVisibility(R.id.dial_small, roomy && !big ? View.VISIBLE : View.GONE);
+        v.setViewVisibility(R.id.strip, roomy ? View.GONE : View.VISIBLE);
+        String says = says("Сегодня", today);
+        if (roomy) {
+            int id = big ? R.id.dial : R.id.dial_small;
+            v.setImageViewBitmap(id, Art.dial(today, st.minute, lit, Math.round((big ? 124 : 88) * dp), dp, t));
+            v.setContentDescription(id, says);
         } else {
-            v.setViewVisibility(R.id.count_box, View.GONE);
+            v.setImageViewBitmap(R.id.strip, Art.strip(today, st.minute, Math.round((wDp - 36) * dp), Math.round(22 * dp), dp, t));
+            v.setContentDescription(R.id.strip, says);
         }
 
-        int laneW = Math.max(100, Math.round((wDp - 40) * dp)), laneH = Math.round(24 * dp);
-        boolean two = hDp >= 280;
-        LocalDate tomorrow = st.today.plusDays(1);
-        v.setImageViewBitmap(R.id.lane, lane(s.days.get(st.today), st.minute, laneW, laneH, dp, k));
-        v.setContentDescription(R.id.lane, says("Сегодня", s.days.get(st.today)));
-        v.setViewVisibility(R.id.today_label, two ? View.VISIBLE : View.GONE);
-        v.setViewVisibility(R.id.lane2_label, two ? View.VISIBLE : View.GONE);
-        v.setViewVisibility(R.id.lane2, two ? View.VISIBLE : View.GONE);
-        if (two) {
-            v.setTextViewText(R.id.lane2_label, s.days.containsKey(tomorrow) ? "Завтра" : "Завтра · графика ещё нет");
-            v.setImageViewBitmap(R.id.lane2, lane(s.days.get(tomorrow), -1, laneW, laneH, dp, k));
-            v.setContentDescription(R.id.lane2, says("Завтра", s.days.get(tomorrow)));
-        }
-        v.setViewVisibility(R.id.hours, hDp >= 150 ? View.VISIBLE : View.GONE);
-
-        boolean showList = hDp >= 220;
-        v.setViewVisibility(R.id.list, showList ? View.VISIBLE : View.GONE);
-        if (showList) {
-            List<String> rows = st.rows(s);
-            int max = Math.max(1, (hDp - (two ? 290 : 220)) / 26 + 2);
-            SpannableStringBuilder b = new SpannableStringBuilder();
-            if (rows.isEmpty()) b.append(st.known ? "Больше отключений нет" : "Ждём график");
-            for (int i = 0; i < rows.size() && i < max; i++) {
-                if (i > 0) b.append('\n');
-                int start = b.length();
-                b.append(rows.get(i));
-                if (rows.get(i).endsWith("сейчас")) b.setSpan(new StyleSpan(Typeface.BOLD), start, b.length(), 0);
-                else b.setSpan(new ForegroundColorSpan(k.ink), start, b.length(), 0);
+        // tall: the outages to come as cards, and tomorrow
+        boolean more = hDp >= 270;
+        v.setViewVisibility(R.id.more, more ? View.VISIBLE : View.GONE);
+        if (more) {
+            List<String[]> rows = rows(s, st);
+            int fit = Math.max(1, Math.min(ROWS.length, (hDp - 36 - 150 - 14 - 20 - 50) / 44));
+            int row = st.off ? R.drawable.row_off : R.drawable.row_on;
+            for (int i = 0; i < ROWS.length; i++) {
+                boolean show = i < fit && (i < rows.size() || (i == 0 && rows.isEmpty()));
+                v.setViewVisibility(ROWS[i][0], show ? View.VISIBLE : View.GONE);
+                if (!show) continue;
+                String[] r = rows.isEmpty() ? new String[] { st.known ? "Больше отключений нет" : "Ждём график", "", "" } : rows.get(i);
+                boolean nowRow = "1".equals(r[2]);
+                v.setInt(ROWS[i][0], "setBackgroundResource", row);
+                v.setTextViewText(ROWS[i][1], r[0]);
+                v.setTextViewText(ROWS[i][2], r[1]);
+                v.setTextColor(ROWS[i][1], t.ink);
+                v.setTextColor(ROWS[i][2], nowRow ? t.ink : t.soft);
             }
-            v.setTextViewText(R.id.list, b);
+            LocalDate tomorrow = st.today.plusDays(1);
+            v.setTextViewText(R.id.tomorrow_label, s.days.containsKey(tomorrow) ? "Завтра" : "Завтра · графика ещё нет");
+            v.setImageViewBitmap(R.id.tomorrow, Art.strip(s.days.get(tomorrow), -1, Math.round((wDp - 36) * dp), Math.round(22 * dp), dp, t));
+            v.setContentDescription(R.id.tomorrow, says("Завтра", s.days.get(tomorrow)));
         }
 
         Intent r = new Intent(c, OutageWidget.class).setAction(REFRESH);
@@ -171,6 +168,22 @@ public class OutageWidget extends AppWidgetProvider {
         Intent open = new Intent(c, MainActivity.class);
         v.setOnClickPendingIntent(R.id.root, PendingIntent.getActivity(c, 2, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         return v;
+    }
+
+    /** The outage now and those to come: [time, meta, "1" if now]. */
+    static List<String[]> rows(Schedule s, Status st) {
+        List<String[]> out = new ArrayList<>();
+        for (Map.Entry<LocalDate, List<int[]>> e : s.days.entrySet()) {
+            if (e.getKey().isBefore(st.today)) continue;
+            boolean isToday = e.getKey().equals(st.today);
+            for (int[] x : e.getValue()) {
+                if (isToday && x[1] <= st.minute) continue;
+                boolean now = isToday && x[0] <= st.minute && st.minute < x[1];
+                String meta = (now ? "сейчас · " : isToday ? "" : "завтра · ") + Schedule.dur(x[1] - x[0]);
+                out.add(new String[] { Schedule.hm(x[0]) + " – " + Schedule.hm(x[1]), meta, now ? "1" : "" });
+            }
+        }
+        return out;
     }
 
     static String stale(Schedule s, long now) {
@@ -186,34 +199,7 @@ public class OutageWidget extends AppWidgetProvider {
         return b.toString();
     }
 
-    /** The day as 24 hour tiles: hours with power light, without power dark, a pin at now. */
-    static Bitmap lane(List<int[]> slots, int minute, int w, int h, float dp, Pal k) {
-        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas cv = new Canvas(b);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        float g = (w < 160 * dp ? 1.5f : 2.5f) * dp, tw = (w - 23 * g) / 24f, top = 4 * dp, bottom = h - 4 * dp, r = 3 * dp;
-        for (int i = 0; i < 24; i++) {
-            float x = i * (tw + g);
-            int a0 = i * 60, b0 = a0 + 60;
-            p.setColor(slots != null ? k.lit : k.box);
-            cv.drawRoundRect(new RectF(x, top, x + tw, bottom), r, r, p);
-            if (slots == null) continue;
-            p.setColor(k.dark);
-            for (int[] s : slots) {
-                if (s[0] >= b0 || s[1] <= a0) continue;
-                float from = x + tw * (Math.max(s[0], a0) - a0) / 60f, to = x + tw * (Math.min(s[1], b0) - a0) / 60f;
-                cv.drawRoundRect(new RectF(from, top, to, bottom), r, r, p);
-            }
-        }
-        if (minute >= 0) {
-            float x = Math.min(w - 3 * dp, Math.max(0, w * minute / 1440f - 1.5f * dp));
-            p.setColor(k.ink);
-            cv.drawRoundRect(new RectF(x, 0, x + 3 * dp, h), 2 * dp, 2 * dp, p);
-        }
-        return b;
-    }
-
-    /** Draws again at the next change, or in 15 minutes, so the pin and the words move on. */
+    /** Draws again at the next change, or in 15 minutes, so the knob and the words move on. */
     static void scheduleTick(Context c, Schedule s, long now) {
         long at = now + 15 * 60000L;
         for (long[] x : s.spans()) {

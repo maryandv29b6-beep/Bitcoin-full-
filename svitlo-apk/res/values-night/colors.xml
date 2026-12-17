@@ -1,19 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="on_ground">#FF2E2600</color>
-    <color name="on_ink">#FFFFF4CC</color>
-    <color name="on_soft">#FFE3D49A</color>
-    <color name="on_box">#FF40360A</color>
-    <color name="on_lit">#FFFFD84D</color>
-    <color name="on_dark">#FF0E1220</color>
-    <color name="on_bulb">#FFFFD84D</color>
-    <color name="on_base">#FFFFF4CC</color>
-    <color name="off_ground">#FF121A33</color>
-    <color name="off_ink">#FFEEF1FA</color>
-    <color name="off_soft">#FFAEB6CE</color>
-    <color name="off_box">#FF1D2647</color>
-    <color name="off_lit">#FFFFD84D</color>
-    <color name="off_dark">#FF34406A</color>
-    <color name="off_bulb">#FF34406A</color>
-    <color name="off_base">#FFAEB6CE</color>
+    <color name="on_top">#FF5C4A06</color>
+    <color name="on_bottom">#FF2E2400</color>
+    <color name="off_top">#FF1E2955</color>
+    <color name="off_bottom">#FF0A0F24</color>
 </resources>
